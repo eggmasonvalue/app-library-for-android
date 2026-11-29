@@ -154,13 +154,17 @@ Tradeoff: The table is hand-measured on one phone and silently goes off-grid if 
 
 Status: active
 
-## 2026-11-29 — Folder panel: frosted floating window listing every app
+## 2026-11-29 — Glass: a frosted floating folder panel; card widgets share its tint
 
-Context: The folder slot opens our activity. Pixel's long-press menu blurs only what's under the card. Full-screen blur-behind looked wrong to the owner. Pixel Launcher passes no `sourceBounds` for Remote Compose clicks, so the panel can't zoom out of the tapped tile.
+Context: The folder slot opens our activity. Pixel's long-press menu blurs only what's under the card. Full-screen blur-behind looked wrong to the owner. Pixel Launcher passes no `sourceBounds` for Remote Compose clicks, so the panel can't zoom out of the tapped tile. The owner wanted the panel's glass on the card widget too, but a widget can't blur what's behind it. Remote Compose's `RemoteBlurEffect` blurs only the widget's own content. A fake blur from the wallpaper isn't possible either, because a widget never learns its screen position or when it moves.
 
 Decision: The panel is a floating translucent window, the screen width minus 16 dp margins and 4½ rows tall, so the half row shows it scrolls. It uses window background blur (120 px, <https://source.android.com/docs/core/display/window-blurs>) under a `surfaceContainer` tint at 62 % opacity, and it scales in from the centre (provisional). It lists **every** app in the category A–Z; Recently Added lists newest first. Icons come from our disk cache.
 
+The card look and its message state use the same `surfaceContainer` tint at the same 62 % opacity (`GLASS_TINT`), without blur. The owner picked it on the phone after comparing 60–100 %.
+
 Tradeoff: The widget's top apps appear twice. In exchange, apps never jump between widget and panel as usage changes, and the panel is the same at every widget size. Taps on the status bar don't dismiss it. We rejected blur-behind (it blurs and dims the whole screen).
+
+Without blur, the wallpaper shows through the card sharply. Busy photo wallpapers look noisy, and light text on a dark card can lose contrast over bright wallpaper patches (dark text on a light card, over dark ones). We accepted that because the owner's wallpapers follow the light/dark theme. We rejected a solid card, a fake blur from the wallpaper and a gradient made from the wallpaper's colours.
 
 Status: active
 

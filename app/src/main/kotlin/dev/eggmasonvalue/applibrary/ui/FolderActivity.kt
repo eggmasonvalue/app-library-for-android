@@ -63,7 +63,6 @@ private const val CORNER_DP = 36
 
 /** Frosted glass: blur only what is under the panel, as Pixel's long-press menu does. */
 private const val BLUR_PX = 120
-private const val TINT_ALPHA = 0.62f
 
 /** The folder panel: every app of one widget's section in a floating frosted window. */
 class FolderActivity : ComponentActivity() {
@@ -92,7 +91,7 @@ class FolderActivity : ComponentActivity() {
             setBackgroundDrawable(
                 GradientDrawable().apply {
                     cornerRadius = CORNER_DP * d
-                    setColor(scheme.surfaceContainer.copy(alpha = TINT_ALPHA).toArgb())
+                    setColor(scheme.surfaceContainer.copy(alpha = GLASS_TINT).toArgb())
                 },
             )
         }

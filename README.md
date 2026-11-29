@@ -4,7 +4,7 @@ Personal software for a Pixel 10 on Android 17. It brings the parts of iOS App L
 
 - **Automatic categories.** On-device Gemini Nano files every app by what it's for.
 - **Usage-adaptive tiles.** Each category shows its most-used apps and reorders as usage changes.
-- **Category widgets.** Resizable; apps fill the widget and the last slot is a folder with the rest. Three looks: icons on the home grid, icons with the category name, or a card.
+- **Category widgets.** Resizable; apps fill the widget and the last slot is a folder with the rest. Three looks: icons on the home grid, icons with the category name, or a see-through card.
 - **Create my category.** Describe a category in your own words and get a folder.
 - **Refine with text.** Edit the generated categories by typing instructions.
 - **Recently Added.** Your newest installs.
