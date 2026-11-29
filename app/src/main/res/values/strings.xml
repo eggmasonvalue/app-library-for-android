@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">App Library</string>
+    <string name="widget_category">Category</string>
+    <string name="widget_category_description">A category of your apps, most used first</string>
+    <string name="widget_recent">Recently added</string>
+    <string name="widget_recent_description">Apps installed in the last 30 days, newest first</string>
+</resources>
