@@ -114,11 +114,11 @@ Status: active
 
 Context: Refining with text and "Create my category" let Nano change the stored categorisation, and a model can misread an instruction.
 
-Decision: Model-proposed changes are shown as a preview that the owner confirms before anything is persisted. The preview UI may use Google's generative UI work (A2UI); evaluation is pending.
+Decision: Model-proposed changes are shown as a preview that the owner confirms before anything is persisted. The preview is a fixed screen we design.
 
-Exceptions, because there is nothing to compare against or the change is one app: the first sort and a deliberate "sort from scratch" apply directly, and a newly installed app is placed directly into an existing category.
+Exceptions, because there is nothing to compare against or the change is one app: the first sort and a deliberate "sort from scratch" apply directly, and a newly installed app is placed directly into an existing category. After a sort from scratch, each widget moves to the new category sharing the most apps with its old one.
 
-Tradeoff: Every change costs an extra step. We rejected apply-immediately-with-undo.
+Tradeoff: Every change costs an extra step. We rejected apply-immediately-with-undo. We rejected A2UI (`androidx.compose.material3:material3-a2ui`, alpha) for now: model-generated UI adds an untested Nano output format and an alpha dependency for a preview whose shape we already know.
 
 Status: active
 
@@ -126,7 +126,7 @@ Status: active
 
 Context: The ML Kit GenAI Prompt API runs only while our app is the top foreground app, and each app has an inference quota (<https://developers.google.com/ml-kit/genai>). Within-tile reordering must follow usage continuously.
 
-Decision: Gemini Nano (via the ML Kit Prompt API) runs only in the foreground. It decides category membership and category names, and its decisions are persisted. Tile order is computed deterministically from UsageStatsManager whenever a widget renders. Widgets only render persisted state plus usage data and never call the model.
+Decision: Gemini Nano (via the ML Kit Prompt API) runs only in the foreground. It decides category membership and category names, and its decisions are persisted. Each app belongs to exactly one automatic category; it may also appear in Recently Added and in categories the owner creates. Tile order is computed deterministically from UsageStatsManager over the last 14 days whenever a widget renders, falling back to A–Z without Usage access. Widgets only render persisted state plus usage data and never call the model.
 
 Tradeoff: Newly installed apps aren't categorised by the model until the app is next opened. Usage access must be granted in Settings (<https://developer.android.com/reference/android/app/usage/UsageStatsManager>). We rejected model-driven ordering because it's foreground-only, costs quota and isn't needed for usage ranking.
 
@@ -154,13 +154,17 @@ Tradeoff: The table is hand-measured on one phone and silently goes off-grid if 
 
 Status: active
 
-## 2026-11-29 — Folder panel: frosted floating window listing every app
+## 2026-11-29 — Glass: a frosted floating folder panel; card widgets share its tint
 
-Context: The folder slot opens our activity. Pixel's long-press menu blurs only what's under the card. Full-screen blur-behind looked wrong to the owner. Pixel Launcher passes no `sourceBounds` for Remote Compose clicks, so the panel can't zoom out of the tapped tile.
+Context: The folder slot opens our activity. Pixel's long-press menu blurs only what's under the card. Full-screen blur-behind looked wrong to the owner. Pixel Launcher passes no `sourceBounds` for Remote Compose clicks, so the panel can't zoom out of the tapped tile. The owner wanted the panel's glass on the card widget too, but a widget can't blur what's behind it. Remote Compose's `RemoteBlurEffect` blurs only the widget's own content. A fake blur from the wallpaper isn't possible either, because a widget never learns its screen position or when it moves.
 
 Decision: The panel is a floating translucent window, the screen width minus 16 dp margins and 4½ rows tall, so the half row shows it scrolls. It uses window background blur (120 px, <https://source.android.com/docs/core/display/window-blurs>) under a `surfaceContainer` tint at 62 % opacity, and it scales in from the centre (provisional). It lists **every** app in the category A–Z; Recently Added lists newest first. Icons come from our disk cache.
 
+The card look and its message state use the same `surfaceContainer` tint at the same 62 % opacity (`GLASS_TINT`), without blur. The owner picked it on the phone after comparing 60–100 %.
+
 Tradeoff: The widget's top apps appear twice. In exchange, apps never jump between widget and panel as usage changes, and the panel is the same at every widget size. Taps on the status bar don't dismiss it. We rejected blur-behind (it blurs and dims the whole screen).
+
+Without blur, the wallpaper shows through the card sharply. Busy photo wallpapers look noisy, and light text on a dark card can lose contrast over bright wallpaper patches (dark text on a light card, over dark ones). We accepted that because the owner's wallpapers follow the light/dark theme. We rejected a solid card, a fake blur from the wallpaper and a gradient made from the wallpaper's colours.
 
 Status: active
 

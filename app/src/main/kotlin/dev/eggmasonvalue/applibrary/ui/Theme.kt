@@ -39,6 +39,12 @@ object SystemFonts {
     }
 }
 
+/**
+ * Opacity of the `surfaceContainer` glass shared by the folder panel and card widgets. The panel
+ * adds blur behind it; widgets can't.
+ */
+const val GLASS_TINT = 0.62f
+
 /** Whether the home wallpaper wants dark text on it, as the launcher decides for its own labels. */
 fun Context.wallpaperWantsDarkText(): Boolean {
     val colors = getSystemService(WallpaperManager::class.java).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)

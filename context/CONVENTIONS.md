@@ -9,6 +9,7 @@
 - Test on the Pixel 10 over adb (`adb devices -l`); never change device state without the owner's consent.
 - Cite only official Google/Android/Apple docs or adb output from the device for platform claims.
 - Take every colour from a dynamic palette role (`createThemedRemoteColor` in widgets, `colorScheme()` in activities); pick roles by Material 3 meaning.
+- Fade a themed widget colour with a layer `alpha` modifier, never `RemoteColor.copy(alpha)`.
 - Set text in the OS families: `SystemFonts` in widgets, `AppTheme` in activities.
 - Widgets draw persisted state, installed apps and usage only; never call Gemini Nano from a widget path.
 - Log with tag `AppLibrary`.

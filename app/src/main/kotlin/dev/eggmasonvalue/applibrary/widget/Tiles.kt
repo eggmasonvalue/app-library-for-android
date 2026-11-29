@@ -11,6 +11,7 @@ import androidx.compose.remote.creation.compose.layout.RemoteImage
 import androidx.compose.remote.creation.compose.layout.RemoteRow
 import androidx.compose.remote.creation.compose.layout.RemoteText
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
+import androidx.compose.remote.creation.compose.modifier.alpha
 import androidx.compose.remote.creation.compose.modifier.background
 import androidx.compose.remote.creation.compose.modifier.clickable
 import androidx.compose.remote.creation.compose.modifier.clip
@@ -36,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import dev.eggmasonvalue.applibrary.apps.App
 import dev.eggmasonvalue.applibrary.apps.Icons
+import dev.eggmasonvalue.applibrary.ui.GLASS_TINT
 import dev.eggmasonvalue.applibrary.ui.SystemFonts
 import dev.eggmasonvalue.applibrary.ui.wallpaperWantsDarkText
 
@@ -202,18 +204,18 @@ class Tile(
                 RemoteModifier
                     .fillMaxSize()
                     .clip(RemoteRoundedCornerShape(cornerDp().rdp))
-                    .background(themed(SURFACE))
-                    .clickable(PendingIntentAction({ action }))
-                    .padding(16.rdp),
-            contentAlignment = RemoteAlignment.Center,
+                    .clickable(PendingIntentAction({ action })),
         ) {
-            RemoteText(
-                text.rs,
-                color = themed(ON_SURFACE_VARIANT),
-                fontFamily = RemoteFontFamily.Named(SystemFonts.body),
-                fontSize = 14.rsp,
-                textAlign = RemoteTextAlign.Center,
-            )
+            Surface()
+            RemoteBox(modifier = RemoteModifier.fillMaxSize().padding(16.rdp), contentAlignment = RemoteAlignment.Center) {
+                RemoteText(
+                    text.rs,
+                    color = themed(ON_SURFACE_VARIANT),
+                    fontFamily = RemoteFontFamily.Named(SystemFonts.body),
+                    fontSize = 14.rsp,
+                    textAlign = RemoteTextAlign.Center,
+                )
+            }
         }
     }
 
@@ -223,15 +225,23 @@ class Tile(
         bottomPad: Float,
         content: @Composable () -> Unit,
     ) {
-        RemoteColumn(
-            modifier =
-                RemoteModifier
-                    .fillMaxSize()
-                    .clip(RemoteRoundedCornerShape(cornerDp().rdp))
-                    .background(themed(SURFACE))
-                    .padding(start = pad.rdp, top = pad.rdp, end = pad.rdp, bottom = bottomPad.rdp),
-        ) { content() }
+        RemoteBox(modifier = RemoteModifier.fillMaxSize().clip(RemoteRoundedCornerShape(cornerDp().rdp))) {
+            Surface()
+            RemoteColumn(
+                modifier =
+                    RemoteModifier
+                        .fillMaxSize()
+                        .padding(start = pad.rdp, top = pad.rdp, end = pad.rdp, bottom = bottomPad.rdp),
+            ) { content() }
+        }
     }
+
+    /**
+     * The card's see-through background, its own layer because alpha on a themed colour loses the
+     * theme.
+     */
+    @Composable
+    private fun Surface() = RemoteBox(modifier = RemoteModifier.fillMaxSize().alpha(GLASS_TINT.rf).background(themed(SURFACE)))
 
     private fun cornerDp() = dp(context.resources.getDimension(android.R.dimen.system_app_widget_background_radius))
 

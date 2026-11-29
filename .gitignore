@@ -5,6 +5,3 @@ local.properties
 .idea/
 *.iml
 .kotlin/
-
-# Mockups embed the owner's real app list and usage; keep them out of the public repo
-mockups/
