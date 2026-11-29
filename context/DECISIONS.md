@@ -1,0 +1,193 @@
+# Decisions
+
+Curated ADR file for durable, non-obvious project choices. Not a changelog or worklog.
+
+```text
+## YYYY-MM-DD — <short decision title>
+Context: what forced the choice
+Decision: what we chose
+Tradeoff: what we gave up / what we rejected and why
+Status: active | superseded by <date/title>
+```
+
+## 2026-11-28 — Personal software for one device: Pixel 10 on Android 17
+
+Context: The owner builds this for their own Pixel 10 (Android 17, API 37, Gemini Nano v4 `nano-v4-full` observed in the AICore service dump, account enrolled in the AICore Developer Preview). It will be open-sourced under MIT, with no expectation of other users.
+
+Decision: Optimise for that device only (`minSdk` 37). Developer Preview–only APIs, special-access permissions (e.g. Usage access) and sideloading are acceptable. There's no Play Store distribution.
+
+Tradeoff: We give up portability to devices without Gemini Nano 4, the Developer Preview or Pixel Launcher. No fallback paths are built for them unless the owner asks.
+
+Status: active
+
+## 2026-11-28 — Scope is only what Pixel Launcher lacks
+
+Context: iOS App Library has many features, but Pixel Launcher on Android 17 already covers most of them:
+
+- search and the A–Z list (app drawer and Pixel search, which is on Pixel 6a+ per <https://blog.google/products-and-platforms/devices/pixel/november-2026-pixel-drop>)
+- suggested apps (the suggestion row and dock suggestions, per <https://support.google.com/pixelphone/answer/2781850>)
+- Hidden (Private Space)
+- uninstall and add-to-home
+- notification dots
+- new-app placement
+
+Decision: Build only this narrow set:
+
+1. **Automatic categories.** An on-device LLM decides which category each app belongs to, using what the app is for, and names categories in plain words.
+2. **Usage-adaptive tiles.** Each category's tile shows its currently most-used apps and reorders as usage changes (iOS behaviour, <https://support.apple.com/en-us/108324>).
+3. **Category tiles as native-looking widgets.**
+4. **"Create my category".** Freeform text in, a category folder out, analogous to Pixel's "Create personalized widgets" (`com.google.android.apps.yourwidget`).
+5. **Refine with text.** The owner edits the generated categorisation by typing instructions in plain language.
+6. **Recently Added.** A view of the newest installs.
+
+Tradeoff: There's no iOS parity for search, Suggestions, Hidden, delete, add-to-home, badges or the A–Z list; the project relies on Pixel's versions instead.
+
+Status: active
+
+## 2026-11-28 — Native home-screen widgets as the surface, not a launcher
+
+Context: Replacement launchers lose system animations and quick switching on modern Android. Sidebars and overlays look non-native. Pixel Launcher stays the default home app.
+
+Decision: Each category is an app widget rendered by Pixel Launcher with **Remote Compose**, using dynamic colours. **Recently Added** (apps installed in the last 30 days, newest first) is a widget of the same kind. Widgets are **resizable**: the category's apps fill the widget's slots in usage order, and the last slot is a **folder** that opens our own panel with every app at full size. How slots are laid out depends on the widget's look (see "Two widget looks"). Tapping an app icon launches it directly.
+
+Editing and model runs happen in our own activity.
+
+Tradeoff: We accept the widget platform limits (<https://developer.android.com/develop/ui/views/appwidgets/overview>):
+
+- only tap and vertical swipe gestures
+- no blur or glass
+- no drag-and-drop to the home screen
+- RemoteViews refreshes are throttled
+- apps targeting Android 17 have a hard memory ceiling on widget bitmaps (<https://developer.android.com/about/versions/17/behavior-changes-17>)
+
+We rejected a launcher replacement, a sidebar and an overlay. We chose Remote Compose (alpha) over Glance/RemoteViews: this is personal software, so the bleeding edge is acceptable in exchange for animation and state running inside the launcher.
+
+We rejected scrolling inside the widget (it forces small icons, below the 48 dp tap target in <https://developer.android.com/guide/topics/ui/accessibility/apps>), paging inside the widget (hidden apps take several taps) and one fixed widget size. The folder panel is our activity, not a Pixel Launcher folder, which apps can't create. Resizes arrive live through `onAppWidgetOptionsChanged` with `OPTION_APPWIDGET_SIZES`; a warm redraw takes about 140 ms.
+
+Status: active
+
+## 2026-11-28 — Remote Compose widget wiring: custom V7 widget profile, our own icon bitmaps
+
+Context: Device tests on the Pixel 10 (SDK 37.2) showed:
+
+- Pixel Launcher reports `RemoteViews.DrawInstructions.getSupportedVersion()` = 10.
+- The library's `WIDGETS_V6` profile can't write themed (wallpaper) colours: op 196 `COLOR_THEME` is unsupported.
+- The built-in `WIDGETS_V7` profile throws on `PendingIntentAction` because it's created without `RemoteWriterEvents`.
+- Remote Compose images are bitmaps embedded in the document; there's no cross-package icon reference.
+- Pixel Launcher's custom icon style is behind a signature-protected provider (`GRID_CONTROL`). Icon shape, palette, theme style and font are readable from `Settings.Secure.theme_customization_overlay_packages`.
+
+Decision:
+
+- Capture documents with our own `Profile(7, RcProfiles.PROFILE_WIDGETS, AndroidxRcPlatformServices(), …RemoteComposeWriterAndroid(info, null, profile, callback))`.
+- Wrap them in `RemoteViews(DrawInstructions)`.
+- Register `document.pendingIntents` at `PendingIntentAction.FIRST_ACTION_ID + index`. Each icon gets its own immutable explicit launch `PendingIntent`; launches go straight to the target app with no trampoline.
+- Draw icon bitmaps ourselves, styled from the readable theme settings.
+- Compile against SDK 37.2.
+
+Tradeoff:
+
+- We depend on restricted (`@RestrictTo`) alpha APIs that may break on library updates.
+- Icons can't automatically match Pixel Launcher's chosen custom icon style.
+- Document size grows with icon count (153 KB for 27 icons).
+
+Status: active
+
+## 2026-11-28 — Categorisation pipeline: two phases, batched, thinking mode
+
+Context: Device tests with `nano-v4-full`:
+
+- Input limit is 32,768 tokens (`getTokenLimit`), not the documented "under 4000".
+- `ModelPreference.FAST` (E2B) returns `FEATURE_NOT_FOUND`.
+- Structured output, system prompts and thinking mode are available.
+- One unconstrained call over 221 apps produced 110+ inconsistent categories in 39 s.
+- One constrained call over all 221 apps drifted mid-list.
+- 40-app batches without thinking took 22 s total but misplaced obvious apps.
+- With thinking, quality was good but the full run took about 207 s.
+
+Decision: Phase 1 proposes the category list from app labels. Phase 2 places apps into that fixed list in batches of about 40, answering with category numbers, with thinking enabled, using the FULL model. A full recategorisation is a deliberate, foreground, minutes-long operation with visible progress; incremental installs are placed individually.
+
+Tradeoff: The first run takes minutes. We rejected single-call categorisation because of quality, and running without thinking because of misplacements.
+
+Status: active
+
+## 2026-11-28 — Model changes are previewed and confirmed
+
+Context: Refining with text and "Create my category" let Nano change the stored categorisation, and a model can misread an instruction.
+
+Decision: Model-proposed changes are shown as a preview that the owner confirms before anything is persisted. The preview UI may use Google's generative UI work (A2UI); evaluation is pending.
+
+Exceptions, because there is nothing to compare against or the change is one app: the first sort and a deliberate "sort from scratch" apply directly, and a newly installed app is placed directly into an existing category.
+
+Tradeoff: Every change costs an extra step. We rejected apply-immediately-with-undo.
+
+Status: active
+
+## 2026-11-28 — LLM decides membership; usage decides order
+
+Context: The ML Kit GenAI Prompt API runs only while our app is the top foreground app, and each app has an inference quota (<https://developers.google.com/ml-kit/genai>). Within-tile reordering must follow usage continuously.
+
+Decision: Gemini Nano (via the ML Kit Prompt API) runs only in the foreground. It decides category membership and category names, and its decisions are persisted. Tile order is computed deterministically from UsageStatsManager whenever a widget renders. Widgets only render persisted state plus usage data and never call the model.
+
+Tradeoff: Newly installed apps aren't categorised by the model until the app is next opened. Usage access must be granted in Settings (<https://developer.android.com/reference/android/app/usage/UsageStatsManager>). We rejected model-driven ordering because it's foreground-only, costs quota and isn't needed for usage ranking.
+
+Status: active
+
+## 2026-11-29 — Two widget looks: grid-exact bare icons and a free-form card
+
+Context: The owner wants both looks. Bare icons should be indistinguishable from home icons, so reordering by usage looks like the home screen rearranging itself. A named card can be designed freely. A widget only learns its own size: Pixel Launcher's density setting is behind a provider that needs `BIND_WALLPAPER` or `GRID_CONTROL` (adb: `SecurityException`). Measured from `dumpsys activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity` (`WorkspaceProfile`, px at 420 dpi):
+
+| Density | Grid | Cell | Gap (x, y) | Icon |
+| --- | --- | --- | --- | --- |
+| Small | 5×6 | 165×252 | 39, 29 | 150 |
+| Medium | 4×6 | 216×249 | 39, 28 | 173 |
+| Large | 3×3 | 294×415 | 42, 42 | 236 |
+| XL | 2×2 | 461×551 | 42, 42 | 415 |
+
+Icon ÷ cell is 0.80–0.91 of the width and 0.57–0.75 of the height, so no single ratio works. A density change resizes and redraws every widget.
+
+Decision: Each widget has a look, chosen at setup and changeable later: **icons**, **icons and name** (the category name floats in the gap above the first row) or **card**.
+
+- The two bare looks match the reported size against the table to find the density and span, then centre each icon in Pixel's cell at Pixel's visible icon size (136/150 of the icon bounds, measured on screen). If nothing matches, they fall back to an even split at small-density proportions. Spare slots in small categories stay empty.
+- The card ignores the home grid and has its own: 52 dp icons, gaps of at least 12 dp, as many slots as fit, spare space spread across the gaps. So its app count follows its size, not its cell count. The title takes priority over the count pill; it wraps to two lines only when that costs no row, and is cut off otherwise.
+
+Tradeoff: The table is hand-measured on one phone and silently goes off-grid if a launcher update changes it. Re-measure with the `dumpsys` above; switching density on the owner's phone once restored an old dock layout, so ask first. Our icons don't take Pixel's themed icon shape (styling deferred). We rejected fixed dp sizes, a single percentage, and a card fitted to home cells (it left empty bands).
+
+Status: active
+
+## 2026-11-29 — Folder panel: frosted floating window listing every app
+
+Context: The folder slot opens our activity. Pixel's long-press menu blurs only what's under the card. Full-screen blur-behind looked wrong to the owner. Pixel Launcher passes no `sourceBounds` for Remote Compose clicks, so the panel can't zoom out of the tapped tile.
+
+Decision: The panel is a floating translucent window, the screen width minus 16 dp margins and 4½ rows tall, so the half row shows it scrolls. It uses window background blur (120 px, <https://source.android.com/docs/core/display/window-blurs>) under a `surfaceContainer` tint at 62 % opacity, and it scales in from the centre (provisional). It lists **every** app in the category A–Z; Recently Added lists newest first. Icons come from our disk cache.
+
+Tradeoff: The widget's top apps appear twice. In exchange, apps never jump between widget and panel as usage changes, and the panel is the same at every widget size. Taps on the status bar don't dismiss it. We rejected blur-behind (it blurs and dims the whole screen).
+
+Status: active
+
+## 2026-11-29 — Colours and fonts come from the OS
+
+Context: The owner wants every colour taken from the wallpaper palette. `Settings.Secure.theme_customization_overlay_packages` names Inter as the font, but that overlay isn't installed; the phone renders Google Sans. Remote Compose can name a system font family.
+
+Decision: Every colour is a dynamic-palette role: themed system colour references in widgets, the dynamic colour scheme in activities. Roles follow their Material 3 meaning (<https://m3.material.io/styles/color/roles>): tertiary for small emphasised elements such as the card's folder tile, secondary for low-emphasis ones. The card title stays primary by the owner's choice. Fonts are the families the platform itself uses, read from `config_headlineFontFamily` and `config_bodyFontFamily` (`google-sans` and `google-sans-text` on the phone). The floating name is black or white according to the wallpaper's `HINT_SUPPORTS_DARK_TEXT`.
+
+Tradeoff: Tertiary can contrast strongly (yellow under the owner's EXPRESSIVE teal palette); accepted. The fallback colours Remote Compose requires are fixed, but Pixel Launcher never uses them. The floating name's colour updates only on the next redraw after a wallpaper change. We rejected bundling fonts and picking accent roles for looks.
+
+Status: active
+
+## 2026-11-29 — Widget refresh triggers
+
+Context: Tile order follows usage, and widgets must drop uninstalled apps and pick up new ones. Our process isn't running most of the time. Since Android 8, manifest receivers get no implicit broadcasts except an exempt list; `ACTION_PACKAGE_FULLY_REMOVED` is on it and `ACTION_PACKAGE_ADDED` isn't (<https://developer.android.com/develop/background-work/background-tasks/broadcasts/broadcast-exceptions>). The model only runs in the foreground.
+
+Decision: Widgets redraw:
+
+- on the launcher's update tick (`updatePeriodMillis` 30 min), for usage order and Recently Added;
+- on resize;
+- on `PACKAGE_FULLY_REMOVED`, so a removed app leaves at once (device: about 1 s);
+- whenever the library changes;
+- whenever `MainActivity` resumes.
+
+Opening the app also forgets uninstalled apps and places new ones into existing categories with Gemini Nano (device: one app in about 14 s).
+
+Tradeoff: A new install shows in Recently Added only at the next tick or app open, and gets a category only when the app is next opened. We rejected a foreground service or a long-lived `LauncherApps.Callback`, which keep a process alive for little gain. The 30-minute tick isn't verified on the device yet.
+
+Status: active
