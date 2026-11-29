@@ -13,7 +13,7 @@ Search, suggestions, hidden apps and the A–Z list are left to Pixel Launcher a
 
 ## Status
 
-v1 in progress: sorting, the library, category and Recently Added widgets, and the folder panel. Create my category and Refine with text come later.
+v1 is done: sorting, the library, category and Recently Added widgets, and the folder panel. Create my category and Refine with text are next.
 
 ## Use
 
