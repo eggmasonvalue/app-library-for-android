@@ -51,13 +51,18 @@ flowchart LR
     ONT --> SYNTH
     SYNTH --> STORE[(library.json)]
     SYNTH --> TRACE[(sort_trace.json)]
+    REF[Refine / Create text<br/>MainActivity] --> NANO[Gemini Nano v4<br/>intent parser ~1s]
+    NANO -->|typed RefineOps| EXEC[RefineExecutor<br/>Kotlin + DecisionClient]
+    EXEC <--> CLIENT
+    EXEC -->|Preview & Confirm| STORE
     STORE -->|AppLibrary observer| W[Widgets.draw]
 ```
 
 ### Key Properties
 
 - **Zero generative LLM calls for sorting:** Both category selection and app placement come from a 2-level editable ontology + stacked decision-model judgments + Kotlin synthesis.
-- **No foreground AICore lock:** Sorting runs over HTTPS in ~2–5 seconds (full 214-app sort) and ~400 ms (`placeNew`), with retry/backoff on HTTP 429/5xx.
+- **Hybrid Refine with text & Create my category:** Keep on-device Gemini Nano v4 (`mlkit-genai-prompt`) strictly as a fast (~1 s) natural-language intent parser over the ~12 current category names; deterministic Kotlin handles exact moves/renames/merges (0 cloud tokens) and `DecisionClient` handles semantic app selection/splitting (~1–2 s).
+- **No foreground AICore lock for sorting:** Sorting runs over HTTPS in ~2–5 seconds (full 214-app sort) and ~400 ms (`placeNew`), with retry/backoff on HTTP 429/5xx.
 - **Backwards-compatible persistence:** `files/library.json` keeps its existing shape ([`Library.kt`](../app/src/main/kotlin/dev/eggmasonvalue/applibrary/library/Library.kt)), so widgets, `WidgetSpecs`, `ConfigureActivity`, and `FolderActivity` require no schema migration.
 
 ---
@@ -299,11 +304,53 @@ Validated against all 214 packages from the Pixel 10 audit so every real cluster
 | Free-tier consumption | On-device AICore quota | **~11% of Clef 10K daily Neurons** · **<0.3% of Gemini 10K daily RPD** |
 | Single new install (`placeNew`) | ~14 s | **~300–500 ms** (~500 tokens, 1 call against current categories) |
 
-#### Incremental Placement (`placeNew`) & Future Hooks
+#### Incremental Placement (`placeNew`)
 
 - **`placeNew()`:** When unplaced apps exist, inspect only those apps and issue a single `Choice` + companion `Noul` call against the *currently stored* category names (enriched with their matching `what`/`notFor` descriptions from `ontology.json`).
-- **Ready hook for "Create my category" (todo `b526ea6a`):** The same `DecisionClient` + cached `AppProfile`s can fan out a `Score` (0–3 relevance) + `Noul` question using the user's freeform prompt across all apps in ~1–2 s (out of scope for this first v2 PR unless desired right after).
-- **ML Kit `genai-prompt` dependency:** Remove Gemini Nano from `Sorter`. Either drop `com.google.mlkit:genai-prompt` from `app/build.gradle.kts` & `gradle/libs.versions.toml` now (re-add only if "Refine with text" later uses Nano), or leave unused — **recommended: remove it** to keep v2 lean and dependency-clean.
+- **Keep `com.google.mlkit:genai-prompt`:** Remove Gemini Nano from `Sorter`, but **retain** the dependency for fast on-device intent parsing in Section 3.6 below.
+
+---
+
+### 3.6 Refine with Text & Create My Category (`library/Refiner.kt`)
+
+Decision models emit zero output tokens and cannot extract open-ended new folder names, whereas Gemini Nano v4 handles a single user sentence + ~12 category names (~200 tokens, `enableThinking = false`) in ~1 second locally at zero cost. Split the work by strength:
+
+#### Step 1 — On-Device Intent Parsing (Gemini Nano v4, ~1 s)
+
+Input to Nano v4: only the user's freeform prompt + the current list of category names (never the 214 apps). Use ML Kit structured output (`@Generable` or strict JSON schema, `enableThinking = false`, `temperature = 0.0f`) to parse into one or more typed `RefineOp`s:
+
+```kotlin
+sealed interface RefineOp {
+    data class MoveApps(val appMentions: List<String>, val targetCategory: String, val createIfMissing: Boolean = false) : RefineOp
+    data class RenameCategory(val from: String, val to: String) : RefineOp
+    data class MergeCategories(val sources: List<String>, val targetName: String) : RefineOp
+    data class DeleteCategory(val name: String, val redistribute: Boolean = true) : RefineOp
+    data class SelectByCriteria(
+        val query: String,
+        val targetCategory: String,
+        val createIfMissing: Boolean = true,
+        val exclusiveMove: Boolean = true, // false for "Create my category" overlapping user folders
+    ) : RefineOp
+    data class SplitCategory(val sourceCategory: String, val newBuckets: List<BucketSpec>) : RefineOp
+}
+
+data class BucketSpec(val name: String, val criteria: String)
+```
+
+#### Step 2 — Execution (Kotlin + `DecisionClient`)
+
+- **Deterministic Kotlin (0 ms, 0 cloud tokens):**
+  - `RenameCategory` and `MergeCategories` execute directly on `Library`.
+  - `MoveApps` (*"Move Navi and Zeta to Banking & Payments"*) resolves `appMentions` locally via case-insensitive fuzzy matching against `label`, `appLabel`, `packageName`, and `domains`; only falls back to a `DecisionClient` `Noul` check if a mention is ambiguous or descriptive.
+- **Decision Model (`DecisionClient`, ~0.4–2 s):**
+  - `SelectByCriteria` (*"Move all Indian UPI apps to Banking"*, *"Pull AI apps into a new folder called AI"*, and **"Create my category"** from todo `b526ea6a` with `exclusiveMove = false`): fans out chunked `Score` (0–3 relevance) + companion `Noul` questions using `query` across all cached `AppProfile`s (~22K tokens, ~1–2 s).
+  - `SplitCategory` (*"Split Media into Video, Music, and Reading"*): runs a single `Choice` call over only the apps inside `sourceCategory` (~300 ms).
+  - `DeleteCategory(redistribute = true)`: runs a single `Choice` call over only the deleted category's apps against the remaining categories (~300 ms).
+
+#### Step 3 — Preview & Confirm
+
+- Compute a `LibraryDiff` (added/removed/renamed categories + moved apps with confidence scores for semantic matches) and present the fixed **Preview & Confirm** screen before calling `store.save(...)` (per [`DECISIONS.md`](./DECISIONS.md)).
+- Note: for overlapping user-created categories (`Create my category`), extend `Library` with an optional `userCategories: List<Category>` field (default empty in JSON) so automatic categories remain mutually exclusive while user-created folders can overlap (per [`DECISIONS.md`](./DECISIONS.md) & [`b526ea6a.md`](../.pi/todos/b526ea6a.md)).
 
 ---
 
@@ -332,6 +379,8 @@ Follow existing Material 3 Expressive conventions ([`CONVENTIONS.md`](./CONVENTI
    - If `SettingsStore` isn't configured when user taps Sort, prompt to configure API settings instead of failing mid-run.
 4. **Lightweight Trace Inspector (on `LibraryScreen`):**
    - Tapping a category card (or an "Inspect" button on it) opens a sheet listing its apps; tapping an app displays its `SortTrace` (extracted domains/intents/hints, top parent & leaf probabilities, any OS-fact guardrail) + a quick link to **"Edit ontology"**. This closes the feedback loop when tuning edge cases.
+5. **Refine with Text & Create My Category UI (`LibraryScreen`):**
+   - Text input bar / FAB on `LibraryScreen` for natural-language refine instructions and **"Create my category"**, leading to a fixed **Preview & Confirm** diff sheet (with toggles to include/exclude borderline apps on semantic matches) before persisting.
 
 ---
 
@@ -351,9 +400,12 @@ Work on a feature branch (e.g. `v2-decision-sorter`), keep commits scoped, and v
    - Add JVM unit tests for ontology JSON round-trip, slug generation, and validation.
 4. **M4 — 2-Stage `Sorter`, `Synthesizer` & `SortTrace`**
    - Implement `library/Synthesizer.kt` (pure Kotlin, zero Android framework deps) + comprehensive JVM unit tests covering split/merge, pinned leaves, orphan absorption, and OS-fact guardrails.
-   - Rewrite `library/Sorter.kt` for Stage 1 → Stage 2 → Stage 3 + fast `placeNew()`.
-   - Update `MainActivity` (`SortingScreen`, `WelcomeScreen`, `LibraryScreen` trace sheet) and remove unused Nano sorting code/dependency.
-5. **M5 — End-to-End Verification & Docs Sync**
+   - Rewrite `library/Sorter.kt` for Stage 1 → Stage 2 → Stage 3 + fast `placeNew()` (keep `mlkit-genai-prompt` in Gradle for M6).
+   - Update `MainActivity` (`SortingScreen`, `WelcomeScreen`, `LibraryScreen` trace sheet).
+5. **M5 — Core v2 Verification & Docs Sync**
    - Run `./gradlew spotlessCheck`, `./gradlew testDebugUnitTest`, and `npx markdownlint-cli2`.
    - Test full sort + ontology edit + re-sort + `placeNew()` on the Pixel 10 over adb, verifying all 10 known v1 misclassifications (`com.naviapp`, `com.vayana.app`, `com.cafesarris.nocta`, `com.ken.core`, `in.zeta.android`, `com.application.zomato.district`, `com.google.android.apps.docs.editors.docs`, `in.juspay.nammayatri`, `com.matiks.app`, `se.quartr.android`) and Chrome WebAPKs land accurately, with no 64-app catch-all bucket.
    - Update [`context/MAP.md`](./MAP.md) and [`README.md`](../README.md) once implemented.
+6. **M6 — Hybrid Refine with Text & Create My Category (follow-up or same branch)**
+   - Implement `library/Refiner.kt` (Gemini Nano v4 intent parser + Kotlin deterministic executor + `DecisionClient` semantic `SelectByCriteria` / `SplitCategory` / `DeleteCategory`) + `Library.userCategories` + Preview & Confirm sheet.
+   - Verify exact edits (*"Move Navi to Banking"*, *"Rename …"*) run in ~1 s with 0 cloud calls and semantic edits (*"Move all UPI apps…"*, *"Create my category"*) preview accurately in ~2–3 s.
