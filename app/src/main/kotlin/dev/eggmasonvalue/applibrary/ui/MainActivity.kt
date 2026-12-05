@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -29,30 +31,41 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.FloatingToolbarExitDirection
+import androidx.compose.material3.FloatingToolbarScrollBehavior
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -61,12 +74,16 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import dev.eggmasonvalue.applibrary.R
 import dev.eggmasonvalue.applibrary.appLibrary
 import dev.eggmasonvalue.applibrary.apps.App
@@ -257,7 +274,7 @@ private fun WelcomeScreen(
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionLabel("App Library")
-                Text("A place for every app", style = MaterialTheme.typography.displaySmall)
+                Text("A place for every app", style = MaterialTheme.typography.displaySmallEmphasized)
                 Text(
                     "A decision model groups your apps by what they do. You can edit the ontology — the rules it sorts by — " +
                         "and put any folder on your Home screen.",
@@ -268,17 +285,18 @@ private fun WelcomeScreen(
             if (failure != null) SortFailureCard(failure, onSettings, onDismissFailure)
             if (!configured && failure?.needsSettings != true) {
                 NoticeCard("Connect a decision provider", "Add an API key to run your first sort.") {
-                    FilledTonalButton(onClick = onSettings) { Text("Set up API key") }
+                    FilledTonalButton(onClick = onSettings, shapes = ButtonDefaults.shapes()) { Text("Set up API key") }
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = onOntology, modifier = Modifier.fillMaxWidth()) {
+                FilledTonalButton(onClick = onOntology, modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
                     Symbol(R.drawable.ic_account_tree, modifier = Modifier.size(18.dp))
                     Text("Edit ontology", Modifier.padding(start = 8.dp))
                 }
                 Button(
                     onClick = onSort,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = ButtonDefaults.MediumContainerHeight),
+                    shapes = ButtonDefaults.shapesFor(ButtonDefaults.MediumContainerHeight),
                     contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MediumContainerHeight),
                 ) { Text("Sort my apps", style = MaterialTheme.typography.titleMedium) }
             }
@@ -302,9 +320,9 @@ private fun SortingScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            LoadingIndicator(Modifier.size(84.dp))
+            ContainedLoadingIndicator(Modifier.size(84.dp))
             SectionLabel("Sorting your apps")
-            Text(state.step, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+            Text(state.step, style = MaterialTheme.typography.headlineMediumEmphasized, textAlign = TextAlign.Center)
             SortMeter(state)
             Text(
                 "You can leave App Library. Sorting continues in the background.",
@@ -359,7 +377,7 @@ private fun SortFailureCard(
     onDismiss: () -> Unit,
 ) {
     NoticeCard("Sorting stopped", failure.message, error = true) {
-        if (failure.needsSettings) FilledTonalButton(onClick = onSettings) { Text("Open Settings") }
+        if (failure.needsSettings) FilledTonalButton(onClick = onSettings, shapes = ButtonDefaults.shapes()) { Text("Open Settings") }
         TextButton(onClick = onDismiss) { Text("Dismiss") }
     }
 }
@@ -423,9 +441,20 @@ private fun LibraryScreen(
     var adding by remember { mutableStateOf<Section?>(null) }
     var confirmResort by remember { mutableStateOf(false) }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val listState = rememberLazyListState()
+    val toolbarScroll =
+        if (listState.canScrollBackward || listState.canScrollForward) {
+            FloatingToolbarDefaults.exitAlwaysScrollBehavior(FloatingToolbarExitDirection.Bottom)
+        } else {
+            // If the list fits on screen, there is no scroll gesture to bring the toolbar back.
+            null
+        }
+    val topBarScroll = Modifier.nestedScroll(scroll.nestedScrollConnection)
+    var actionsHeightPx by remember { mutableIntStateOf(0) }
     val categoryCount = library.categories.size
     Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        modifier = if (toolbarScroll != null) topBarScroll.nestedScroll(toolbarScroll) else topBarScroll,
+        contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text("App Library") },
@@ -444,55 +473,65 @@ private fun LibraryScreen(
                 scrollBehavior = scroll,
             )
         },
-        bottomBar = {
+    ) { padding ->
+        Box(Modifier.fillMaxSize().clipToBounds()) {
             LibraryActions(
                 onRefine = { onRefine(RefineRequest.Prompt(RefineMode.REFINE)) },
                 onNewFolder = { onRefine(RefineRequest.Prompt(RefineMode.CREATE_CATEGORY)) },
+                scrollBehavior = toolbarScroll,
+                modifier = Modifier.align(Alignment.BottomCenter).zIndex(1f).onSizeChanged { actionsHeightPx = it.height },
             )
-        },
-    ) { padding ->
-        val direction = LocalLayoutDirection.current
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-            contentPadding =
-                PaddingValues(
-                    start = padding.calculateStartPadding(direction) + 16.dp,
-                    end = padding.calculateEndPadding(direction) + 16.dp,
-                    top = padding.calculateTopPadding() + 8.dp,
-                    bottom = padding.calculateBottomPadding() + 16.dp,
-                ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            when (sort) {
-                is Sorter.State.Running -> item("sort-progress") { SortProgressCard(sort, app.sorter::cancel) }
-                is Sorter.State.Failed -> item("sort-failed") { SortFailureCard(sort, onSettings, app.sorter::dismissFailure) }
-                Sorter.State.Idle -> Unit
-            }
-            if (!usageAccess) item("usage-access") { UsageAccessCard() }
-            if (data == null || recent == null) {
-                item("loading") { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { LoadingIndicator() } }
-            } else {
-                item(recent.key) {
-                    SectionCard(recent, data.usage, { inspecting = recent.key }) { adding = recent.section }
+            // Keep the last card reachable even when the toolbar slides back in.
+            val actionsHeight = with(LocalDensity.current) { actionsHeightPx.toDp() }
+            val direction = LocalLayoutDirection.current
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
+                contentPadding =
+                    PaddingValues(
+                        start = padding.calculateStartPadding(direction) + 16.dp,
+                        end = padding.calculateEndPadding(direction) + 16.dp,
+                        top = padding.calculateTopPadding() + 8.dp,
+                        bottom = maxOf(padding.calculateBottomPadding(), actionsHeight) + 16.dp,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                when (sort) {
+                    is Sorter.State.Running -> item("sort-progress") { SortProgressCard(sort, app.sorter::cancel) }
+                    is Sorter.State.Failed -> item("sort-failed") { SortFailureCard(sort, onSettings, app.sorter::dismissFailure) }
+                    Sorter.State.Idle -> Unit
                 }
-                if (yours.isNotEmpty()) {
-                    item("your-folders-label") { SectionLabel("Your folders", Modifier.padding(start = 4.dp, top = 8.dp)) }
-                    items(yours, key = FolderCard::key) { folder ->
-                        SectionCard(
-                            folder,
-                            data.usage,
-                            onInspect = { inspecting = folder.key },
-                            onRefresh = folder.prompt?.let { query -> { onRefine(RefineRequest.Refresh(folder.section.title, query)) } },
-                            onAdd = { adding = folder.section },
-                        )
+                if (!usageAccess) item("usage-access") { UsageAccessCard() }
+                if (data == null || recent == null) {
+                    item("loading") {
+                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
                     }
-                }
-                item("categories-label") { SectionLabel("Categories", Modifier.padding(start = 4.dp, top = 8.dp)) }
-                items(automatic, key = FolderCard::key) { folder ->
-                    SectionCard(folder, data.usage, { inspecting = folder.key }) { adding = folder.section }
-                }
-                if (automatic.isEmpty()) {
-                    item("empty-categories") { NoticeCard("No categories yet", "Sort your apps to build automatic folders.") }
+                } else {
+                    item(recent.key) {
+                        SectionCard(recent, data.usage, { inspecting = recent.key }) { adding = recent.section }
+                    }
+                    if (yours.isNotEmpty()) {
+                        item("your-folders-label") { SectionLabel("Your folders", Modifier.padding(start = 4.dp, top = 8.dp)) }
+                        items(yours, key = FolderCard::key) { folder ->
+                            SectionCard(
+                                folder,
+                                data.usage,
+                                onInspect = { inspecting = folder.key },
+                                onRefresh =
+                                    folder.prompt?.let { query ->
+                                        { onRefine(RefineRequest.Refresh(folder.section.title, query)) }
+                                    },
+                                onAdd = { adding = folder.section },
+                            )
+                        }
+                    }
+                    item("categories-label") { SectionLabel("Categories", Modifier.padding(start = 4.dp, top = 8.dp)) }
+                    items(automatic, key = FolderCard::key) { folder ->
+                        SectionCard(folder, data.usage, { inspecting = folder.key }) { adding = folder.section }
+                    }
+                    if (automatic.isEmpty()) {
+                        item("empty-categories") { NoticeCard("No categories yet", "Sort your apps to build automatic folders.") }
+                    }
                 }
             }
         }
@@ -561,33 +600,40 @@ private fun LibraryScreen(
 private fun LibraryActions(
     onRefine: () -> Unit,
     onNewFolder: () -> Unit,
+    scrollBehavior: FloatingToolbarScrollBehavior?,
+    modifier: Modifier = Modifier,
 ) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 3.dp,
-            shadowElevation = 6.dp,
-        ) {
-            FlowRow(
-                modifier = Modifier.padding(PaddingValues(6.dp)),
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+    val colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()
+    HorizontalFloatingToolbar(
+        expanded = true,
+        modifier =
+            modifier
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .navigationBarsPadding()
+                .padding(bottom = FloatingToolbarDefaults.ScreenOffset),
+        colors = colors,
+        scrollBehavior = scrollBehavior,
+        floatingActionButton = {
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                tooltip = { PlainTooltip { Text("New folder") } },
+                state = rememberTooltipState(),
             ) {
-                FilledTonalButton(onClick = onRefine) {
-                    Symbol(R.drawable.ic_auto_awesome, modifier = Modifier.size(18.dp))
-                    Text("Refine", Modifier.padding(start = 8.dp))
-                }
-                Button(onClick = onNewFolder) {
-                    Symbol(R.drawable.ic_create_new_folder, modifier = Modifier.size(18.dp))
-                    Text("New folder", Modifier.padding(start = 8.dp))
+                FloatingToolbarDefaults.VibrantFloatingActionButton(onClick = onNewFolder) {
+                    Symbol(R.drawable.ic_create_new_folder, "New folder")
                 }
             }
+        },
+    ) {
+        TextButton(
+            onClick = onRefine,
+            shapes = ButtonDefaults.shapes(),
+            modifier = Modifier.heightIn(min = 48.dp),
+            colors = ButtonDefaults.textButtonColors(contentColor = colors.toolbarContentColor),
+            contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MinHeight, hasStartIcon = true),
+        ) {
+            Symbol(R.drawable.ic_auto_awesome, modifier = Modifier.size(ButtonDefaults.IconSize))
+            Text("Refine", Modifier.padding(start = ButtonDefaults.IconSpacing))
         }
     }
 }
@@ -602,15 +648,17 @@ private fun SectionCard(
 ) {
     val section = folder.section
     val tiles = remember(section, usage) { section.tiles(usage).take(5) }
+    val colors = MaterialTheme.colorScheme
+    val container = if (section is Section.Recent || folder.prompt != null) colors.surfaceContainer else colors.surfaceContainerLow
     Card(
         onClick = onInspect,
         modifier = Modifier.fillMaxWidth(),
-        shape = PanelShape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = container),
     ) {
         Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(section.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                Text(section.title, style = MaterialTheme.typography.titleLargeEmphasized, modifier = Modifier.weight(1f))
                 StatusPill(appCount(section.apps.size))
                 Symbol(R.drawable.ic_chevron_right)
             }
@@ -639,12 +687,12 @@ private fun SectionCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
             ) {
                 if (onRefresh != null) {
-                    TextButton(onClick = onRefresh) {
+                    FilledTonalButton(onClick = onRefresh, shapes = ButtonDefaults.shapes()) {
                         Symbol(R.drawable.ic_refresh, modifier = Modifier.size(18.dp))
                         Text("Refresh", Modifier.padding(start = 6.dp))
                     }
                 }
-                FilledTonalButton(onClick = onAdd) { Text("Add to Home") }
+                FilledTonalButton(onClick = onAdd, shapes = ButtonDefaults.shapes()) { Text("Add to Home") }
             }
         }
     }

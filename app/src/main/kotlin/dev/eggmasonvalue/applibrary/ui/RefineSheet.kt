@@ -17,20 +17,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SuggestionChip
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,7 +48,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -316,7 +318,7 @@ private fun RefineInput(
                         error = !failure.needsSettings,
                         actions =
                             if (failure.needsSettings) {
-                                { FilledTonalButton(onClick = onOpenSettings) { Text("Open Settings") } }
+                                { FilledTonalButton(onClick = onOpenSettings, shapes = ButtonDefaults.shapes()) { Text("Open Settings") } }
                             } else {
                                 null
                             },
@@ -330,13 +332,13 @@ private fun RefineInput(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                LoadingIndicator(Modifier.size(30.dp))
+                ContainedLoadingIndicator(Modifier.size(40.dp))
                 Text(progress, style = MaterialTheme.typography.bodyMedium)
             }
         }
-        ActionFooter {
+        SheetActionFooter {
             TextButton(onClick = onCancel) { Text("Cancel") }
-            Button(onClick = onPreview, enabled = progress == null && prompt.isNotBlank()) {
+            Button(onClick = onPreview, enabled = progress == null && prompt.isNotBlank(), shapes = ButtonDefaults.shapes()) {
                 Text(if (refresh != null && issue != null) "Retry preview" else "Preview changes")
             }
         }
@@ -403,7 +405,7 @@ private fun PreviewContent(
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         ) {
             item("summary") {
                 Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -427,8 +429,16 @@ private fun PreviewContent(
             if (changes.isNotEmpty()) item("folder-changes") { FolderDiffChips(changes) }
             if (confident.isNotEmpty()) {
                 item("confident-heading") { SectionLabel("Suggested apps", Modifier.padding(top = 8.dp)) }
-                items(confident, key = null) { move ->
-                    MoveRow(move, installed[move.appKey], move in selected, formerMembers, overlapTarget, !applying) { toggle(move, it) }
+                itemsIndexed(confident) { index, move ->
+                    MoveRow(
+                        move = move,
+                        app = installed[move.appKey],
+                        checked = move in selected,
+                        formerMembers = formerMembers,
+                        overlapTarget = overlapTarget,
+                        enabled = !applying,
+                        shapes = ListItemDefaults.segmentedShapes(index, confident.size),
+                    ) { toggle(move, it) }
                 }
             }
             if (borderline.isNotEmpty()) {
@@ -438,8 +448,16 @@ private fun PreviewContent(
                         Text("Less certain matches. Select any you'd like to include.", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-                items(borderline, key = null) { move ->
-                    MoveRow(move, installed[move.appKey], move in selected, formerMembers, overlapTarget, !applying) { toggle(move, it) }
+                itemsIndexed(borderline) { index, move ->
+                    MoveRow(
+                        move = move,
+                        app = installed[move.appKey],
+                        checked = move in selected,
+                        formerMembers = formerMembers,
+                        overlapTarget = overlapTarget,
+                        enabled = !applying,
+                        shapes = ListItemDefaults.segmentedShapes(index, borderline.size),
+                    ) { toggle(move, it) }
                 }
             }
             if (removedMembers.isNotEmpty()) {
@@ -465,9 +483,11 @@ private fun PreviewContent(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        ActionFooter {
+        SheetActionFooter {
             TextButton(onClick = onBack, enabled = !applying) { Text(if (refreshFolder == null) "Back" else "Cancel") }
-            Button(onClick = { onApply(selected) }, enabled = canApply) { Text(if (applying) "Applying…" else "Apply changes") }
+            Button(onClick = { onApply(selected) }, enabled = canApply, shapes = ButtonDefaults.shapes()) {
+                Text(if (applying) "Applying…" else "Apply changes")
+            }
         }
     }
 }
@@ -480,6 +500,7 @@ private fun MoveRow(
     formerMembers: Set<String>,
     overlapTarget: String?,
     enabled: Boolean,
+    shapes: ListItemShapes,
     onChecked: (Boolean) -> Unit,
 ) {
     val route =
@@ -489,24 +510,23 @@ private fun MoveRow(
             move.toCategory == overlapTarget -> "Add to ${move.toCategory}"
             else -> "Not categorized → ${move.toCategory}"
         }
-    Surface(shape = PanelShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChecked)
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
-            MoveIcon(app)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(move.label, style = MaterialTheme.typography.bodyLarge)
-                Text(route, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val container = MaterialTheme.colorScheme.surfaceContainerHigh
+    SegmentedListItem(
+        checked = checked,
+        onCheckedChange = onChecked,
+        shapes = shapes,
+        modifier = Modifier.fillMaxWidth(),
+        enabled = enabled,
+        leadingContent = { MoveIcon(app) },
+        trailingContent = { Checkbox(checked = checked, onCheckedChange = null, enabled = enabled) },
+        supportingContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(route)
                 move.score?.let { StatusPill("${percentage(it)} confidence") }
             }
-        }
-    }
+        },
+        colors = ListItemDefaults.segmentedColors(containerColor = container, disabledContainerColor = container),
+    ) { Text(move.label) }
 }
 
 @Composable

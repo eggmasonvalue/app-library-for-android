@@ -15,16 +15,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -90,17 +94,21 @@ internal fun CategoryInspectSheet(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
                 ) {
                     item("header") {
                         val order = if (section is Section.Recent) "Newest first" else "A–Z"
-                        SheetHeading("Folder contents", section.title, "${appCount(apps.size)} · $order")
+                        Column(Modifier.padding(bottom = 10.dp)) {
+                            SheetHeading("Folder contents", section.title, "${appCount(apps.size)} · $order")
+                        }
                     }
                     if (apps.isEmpty()) {
                         item("empty") { NoticeCard("No apps here yet", "Apps will appear when they belong to this folder.") }
                     }
-                    items(apps, key = { "app:${it.key}" }) { app ->
-                        TraceAppRow(app, current?.file?.entries?.get(app.key)) { selectedKey = app.key }
+                    itemsIndexed(apps, key = { _, app -> "app:${app.key}" }) { index, app ->
+                        TraceAppRow(app, current?.file?.entries?.get(app.key), ListItemDefaults.segmentedShapes(index, apps.size)) {
+                            selectedKey = app.key
+                        }
                     }
                 }
             } else {
@@ -119,22 +127,18 @@ internal fun CategoryInspectSheet(
 private fun TraceAppRow(
     app: App,
     trace: SortTrace?,
+    shapes: ListItemShapes,
     onInspect: () -> Unit,
 ) {
-    Surface(onClick = onInspect, shape = PanelShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            AppIcon(app, 36.dp, description = null)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(app.label, style = MaterialTheme.typography.bodyLarge)
-                if (trace != null) TraceBadge(trace)
-            }
-            Symbol(R.drawable.ic_chevron_right)
-        }
-    }
+    SegmentedListItem(
+        onClick = onInspect,
+        shapes = shapes,
+        modifier = Modifier.fillMaxWidth(),
+        leadingContent = { AppIcon(app, 36.dp, description = null) },
+        supportingContent = trace?.let { { TraceBadge(it) } },
+        trailingContent = { Symbol(R.drawable.ic_chevron_right) },
+        colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) { Text(app.label) }
 }
 
 @Composable
@@ -188,7 +192,7 @@ private fun TraceDetail(
             }
             when {
                 loaded == null -> {
-                    item("loading") { LoadingIndicator(Modifier.size(32.dp)) }
+                    item("loading") { ContainedLoadingIndicator(Modifier.size(40.dp)) }
                 }
 
                 trace == null -> {
@@ -228,8 +232,8 @@ private fun TraceDetail(
                 }
             }
         }
-        ActionFooter {
-            FilledTonalButton(onClick = onEditOntology) {
+        SheetActionFooter {
+            FilledTonalButton(onClick = onEditOntology, shapes = ButtonDefaults.shapes()) {
                 Symbol(R.drawable.ic_account_tree, modifier = Modifier.size(18.dp))
                 Text("Edit ontology", Modifier.padding(start = 8.dp))
             }
@@ -303,7 +307,7 @@ private fun Meter(
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Text(formatted, style = MaterialTheme.typography.labelLarge)
+            Text(formatted, style = MaterialTheme.typography.titleLargeEmphasized)
         }
         LinearProgressIndicator(
             progress = { value.coerceIn(0.0, 1.0).toFloat() },
@@ -347,9 +351,14 @@ private fun TracePanel(
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     content: @Composable () -> Unit,
 ) {
-    Surface(shape = PanelShape, color = containerColor, contentColor = contentColor, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
             content()
         }
     }

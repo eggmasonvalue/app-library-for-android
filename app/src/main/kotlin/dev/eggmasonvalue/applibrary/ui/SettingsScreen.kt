@@ -19,23 +19,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FlexibleBottomAppBar
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
-import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -52,7 +55,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -124,16 +126,23 @@ internal fun SettingsScreen(
             )
         },
         bottomBar = {
-            Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
+            Column {
                 if (saveFailed) {
                     NoticeCard(
                         "Could not save settings",
                         "The credentials could not be saved on this device. Try again.",
-                        modifier = Modifier.padding(horizontal = 16.dp),
+                        modifier =
+                            Modifier
+                                .windowInsetsPadding(
+                                    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
+                                ).padding(horizontal = 16.dp),
                         error = true,
                     )
                 }
-                ActionFooter {
+                FlexibleBottomAppBar(
+                    horizontalArrangement = Arrangement.End,
+                    windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                ) {
                     Button(
                         onClick = {
                             if (!saving) {
@@ -162,6 +171,7 @@ internal fun SettingsScreen(
                             }
                         },
                         enabled = !saving && (!pendingSort || configured),
+                        shapes = ButtonDefaults.shapes(),
                     ) {
                         Text(
                             if (saving) {
@@ -192,9 +202,14 @@ internal fun SettingsScreen(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionLabel("Decision provider")
-                    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Provider.entries.forEach { option ->
-                            ProviderOption(option, selected = provider == option, enabled = !saving) {
+                    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                        Provider.entries.forEachIndexed { index, option ->
+                            ProviderOption(
+                                provider = option,
+                                selected = provider == option,
+                                shapes = ListItemDefaults.segmentedShapes(index, Provider.entries.size),
+                                enabled = !saving,
+                            ) {
                                 focus.clearFocus()
                                 provider = option
                             }
@@ -224,7 +239,7 @@ internal fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         ) {
-                            LoadingIndicator(Modifier.size(28.dp))
+                            ContainedLoadingIndicator(Modifier.size(36.dp))
                             Text("Testing connection…", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                             TextButton(onClick = { testing = false }) { Text("Cancel") }
                         }
@@ -236,6 +251,7 @@ internal fun SettingsScreen(
                                 testing = true
                             },
                             enabled = configured && !saving,
+                            shapes = ButtonDefaults.shapes(),
                         ) { Text("Test connection") }
                     }
                     result?.let {
@@ -264,28 +280,20 @@ internal fun SettingsScreen(
 private fun ProviderOption(
     provider: Provider,
     selected: Boolean,
+    shapes: ListItemShapes,
     enabled: Boolean,
     onSelect: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        shape = PanelShape,
-        color = if (selected) colors.primaryContainer else colors.surfaceContainerLow,
-        contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface,
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            RadioButton(selected, onClick = null, enabled = enabled)
-            Text(provider.label, style = MaterialTheme.typography.titleMedium)
-        }
-    }
+    val container = MaterialTheme.colorScheme.surfaceContainerLow
+    SegmentedListItem(
+        selected = selected,
+        onClick = onSelect,
+        shapes = shapes,
+        modifier = Modifier.fillMaxWidth(),
+        enabled = enabled,
+        leadingContent = { RadioButton(selected, onClick = null, enabled = enabled) },
+        colors = ListItemDefaults.segmentedColors(containerColor = container, disabledContainerColor = container),
+    ) { Text(provider.label) }
 }
 
 @Composable

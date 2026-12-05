@@ -26,22 +26,27 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FlexibleBottomAppBar
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -63,6 +68,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.eggmasonvalue.applibrary.R
@@ -158,18 +165,25 @@ internal fun OntologyScreen(
             )
         },
         bottomBar = {
-            Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
+            Column {
                 issue?.let {
                     NoticeCard(
                         "Could not update ontology",
                         it,
-                        modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        modifier =
+                            Modifier
+                                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                                .padding(horizontal = 16.dp)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
                         error = true,
                     )
                 }
-                ActionFooter {
-                    FilledTonalButton(onClick = { save(false) }, enabled = !saving) { Text("Save") }
-                    Button(onClick = { save(true) }, enabled = !saving && !sortRunning) {
+                FlexibleBottomAppBar(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                ) {
+                    FilledTonalButton(onClick = { save(false) }, enabled = !saving, shapes = ButtonDefaults.shapes()) { Text("Save") }
+                    Button(onClick = { save(true) }, enabled = !saving && !sortRunning, shapes = ButtonDefaults.shapes()) {
                         Text(if (saving) "Saving…" else "Save & Sort")
                     }
                 }
@@ -179,7 +193,7 @@ internal fun OntologyScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         ) {
             item("synthesis") {
                 SynthesisCard(
@@ -189,10 +203,11 @@ internal fun OntologyScreen(
                     onFolderSize = { update(draft.copy(minFolderSize = it)) },
                 )
             }
-            item("domains-label") { SectionLabel("Parent domains", Modifier.padding(start = 4.dp, top = 8.dp)) }
-            items(draft.domains, key = { "domain:${it.id}" }) { domain ->
-                DomainCard(
-                    domain,
+            item("domains-label") { SectionLabel("Parent domains", Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp)) }
+            itemsIndexed(draft.domains, key = { _, domain -> "domain:${domain.id}" }) { index, domain ->
+                DomainGroup(
+                    domain = domain,
+                    shapes = ListItemDefaults.segmentedShapes(index, draft.domains.size),
                     editable = !saving,
                     onEditDomain = { editor = EditTarget.Domain(domain.id) },
                     onEditLeaf = { editor = EditTarget.Leaf(domain.id, it) },
@@ -207,8 +222,9 @@ internal fun OntologyScreen(
             item("add-domain") {
                 FilledTonalButton(
                     onClick = { editor = EditTarget.Domain(null) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     enabled = !saving,
+                    shapes = ButtonDefaults.shapes(),
                 ) { Text("+ Add domain") }
             }
         }
@@ -261,8 +277,9 @@ internal fun OntologyScreen(
 }
 
 @Composable
-private fun DomainCard(
+private fun DomainGroup(
     domain: DomainSpec,
+    shapes: ListItemShapes,
     editable: Boolean,
     onEditDomain: () -> Unit,
     onEditLeaf: (String?) -> Unit,
@@ -272,76 +289,85 @@ private fun DomainCard(
     var expanded by rememberSaveable { mutableStateOf(false) }
     val leafCount = domain.leaves.size
     val enabledLeaves = domain.leaves.count { it.enabled }
-    Surface(shape = PanelShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column {
+        OntologyEntryRow(
+            entry = domain.asEntry(),
+            shapes = shapes,
+            editable = editable,
+            onEdit = onEditDomain,
+            onEnabledChange = onDomainEnabled,
+            summary = if (leafCount == 0) "No subcategories" else "$enabledLeaves of $leafCount subcategories enabled",
+            leadingContent = {
                 IconButton(onClick = { expanded = !expanded }) { ExpandSymbol(expanded, domain.name) }
-                EntryLabel(
-                    name = domain.name,
-                    pinned = domain.pinned,
-                    summary = if (leafCount == 0) "No subcategories" else "$enabledLeaves of $leafCount subcategories enabled",
-                    editable = editable,
-                    onEdit = onEditDomain,
-                    modifier = Modifier.weight(1f),
-                )
-                EnabledSwitch(domain.name, domain.enabled, editable, onDomainEnabled)
-            }
-            ExpandableContent(expanded) {
-                Column(Modifier.padding(start = 20.dp, end = 12.dp, bottom = 6.dp)) {
-                    domain.leaves.forEach { leaf ->
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            EntryLabel(leaf.name, leaf.pinned, null, editable, { onEditLeaf(leaf.id) }, Modifier.weight(1f))
-                            EnabledSwitch(leaf.name, leaf.enabled, editable) { onLeafEnabled(leaf, it) }
-                        }
+            },
+        )
+        ExpandableContent(expanded) {
+            Column(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                    domain.leaves.forEachIndexed { index, leaf ->
+                        OntologyEntryRow(
+                            entry = leaf,
+                            shapes = ListItemDefaults.segmentedShapes(index, leafCount),
+                            editable = editable,
+                            onEdit = { onEditLeaf(leaf.id) },
+                            onEnabledChange = { onLeafEnabled(leaf, it) },
+                        )
                     }
-                    TextButton(onClick = { onEditLeaf(null) }, enabled = editable) { Text("+ Add subcategory") }
                 }
+                TextButton(onClick = { onEditLeaf(null) }, enabled = editable) { Text("+ Add subcategory") }
             }
         }
     }
 }
 
 @Composable
-private fun EntryLabel(
-    name: String,
-    pinned: Boolean,
-    summary: String?,
+private fun OntologyEntryRow(
+    entry: LeafSpec,
+    shapes: ListItemShapes,
     editable: Boolean,
     onEdit: () -> Unit,
-    modifier: Modifier = Modifier,
+    onEnabledChange: (Boolean) -> Unit,
+    summary: String? = null,
+    leadingContent: (@Composable () -> Unit)? = null,
 ) {
-    Row(
-        modifier
-            .clickable(enabled = editable, role = Role.Button, onClickLabel = "Edit $name", onClick = onEdit)
-            .padding(horizontal = 8.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(name, style = if (summary == null) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleMedium)
-            summary?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            if (pinned) {
-                StatusPill("Pinned", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
+    val palette = MaterialTheme.colorScheme
+    val container = if (summary == null) palette.surfaceContainerLow else palette.surfaceContainer
+    SegmentedListItem(
+        onClick = onEdit,
+        shapes = shapes,
+        modifier =
+            Modifier.fillMaxWidth().semantics {
+                role = Role.Button
+                onClick(label = "Edit ${entry.name}", action = null)
+            },
+        enabled = editable,
+        leadingContent = leadingContent,
+        supportingContent =
+            if (summary != null || entry.pinned) {
+                {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        summary?.let { Text(it) }
+                        if (entry.pinned) StatusPill("Pinned", palette.tertiaryContainer, palette.onTertiaryContainer)
+                    }
+                }
+            } else {
+                null
+            },
+        trailingContent = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Symbol(R.drawable.ic_edit, modifier = Modifier.size(16.dp))
+                Switch(
+                    checked = entry.enabled,
+                    onCheckedChange = onEnabledChange,
+                    enabled = editable,
+                    modifier = Modifier.semantics { contentDescription = "${entry.name} enabled" },
+                )
             }
-        }
-        Symbol(R.drawable.ic_edit, modifier = Modifier.size(16.dp))
+        },
+        colors = ListItemDefaults.segmentedColors(containerColor = container, disabledContainerColor = container),
+    ) {
+        if (summary == null) Text(entry.name) else Text(entry.name, style = MaterialTheme.typography.titleMediumEmphasized)
     }
-}
-
-@Composable
-private fun EnabledSwitch(
-    name: String,
-    checked: Boolean,
-    enabled: Boolean,
-    onChange: (Boolean) -> Unit,
-) {
-    Switch(
-        checked = checked,
-        onCheckedChange = onChange,
-        enabled = enabled,
-        modifier = Modifier.semantics { contentDescription = "$name enabled" },
-    )
 }
 
 @Composable
@@ -433,12 +459,14 @@ private fun Stepper(
                 onClick = { onChange(value - 1) },
                 enabled = enabled && value > 1,
                 modifier = Modifier.semantics { contentDescription = "Decrease $title" },
+                shapes = IconButtonDefaults.shapes(),
             ) { Text("−", style = MaterialTheme.typography.titleLarge) }
-            Text("$value", style = MaterialTheme.typography.titleMedium)
+            Text("$value", style = MaterialTheme.typography.titleMediumEmphasized)
             FilledTonalIconButton(
                 onClick = { onChange(value + 1) },
                 enabled = enabled && value < Int.MAX_VALUE,
                 modifier = Modifier.semantics { contentDescription = "Increase $title" },
+                shapes = IconButtonDefaults.shapes(),
             ) { Text("+", style = MaterialTheme.typography.titleLarge) }
         }
     }
@@ -535,28 +563,32 @@ private fun EntryEditorSheet(
                     color = MaterialTheme.colorScheme.error,
                 )
             }
-            ActionFooter {
+            SheetActionFooter {
                 if (current != null) {
                     TextButton(onClick = { confirmDelete = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                 } else {
                     TextButton(onClick = onDismiss) { Text("Cancel") }
                 }
-                Button(onClick = {
-                    issue =
-                        onChange(
-                            entry.copy(
-                                name = entry.name.trim(),
-                                what = entry.what.trim(),
-                                notFor = entry.notFor.trim(),
-                                examples =
-                                    examples
-                                        .split(',')
-                                        .map { it.trim() }
-                                        .filter { it.isNotEmpty() }
-                                        .distinct(),
-                            ),
-                        )
-                }, enabled = entry.name.isNotBlank()) { Text(if (current == null) "Add $noun" else "Done") }
+                Button(
+                    onClick = {
+                        issue =
+                            onChange(
+                                entry.copy(
+                                    name = entry.name.trim(),
+                                    what = entry.what.trim(),
+                                    notFor = entry.notFor.trim(),
+                                    examples =
+                                        examples
+                                            .split(',')
+                                            .map { it.trim() }
+                                            .filter { it.isNotEmpty() }
+                                            .distinct(),
+                                ),
+                            )
+                    },
+                    enabled = entry.name.isNotBlank(),
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(if (current == null) "Add $noun" else "Done") }
             }
         }
         if (confirmDelete && current != null) {

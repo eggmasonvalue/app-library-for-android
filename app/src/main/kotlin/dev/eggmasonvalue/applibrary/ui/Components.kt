@@ -12,13 +12,13 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,14 +26,18 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
@@ -52,6 +56,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.eggmasonvalue.applibrary.R
@@ -121,7 +130,7 @@ internal fun SheetHeading(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SectionLabel(label)
-        Text(title, style = MaterialTheme.typography.headlineMedium)
+        Text(title, style = MaterialTheme.typography.headlineMediumEmphasized)
         subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
@@ -163,13 +172,10 @@ internal fun NoticeCard(
 }
 
 @Composable
-internal fun ActionFooter(
-    modifier: Modifier = Modifier,
-    content: @Composable FlowRowScope.() -> Unit,
-) {
+internal fun SheetActionFooter(content: @Composable FlowRowScope.() -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
         FlowRow(
-            modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             verticalArrangement = Arrangement.spacedBy(4.dp),
             content = content,
@@ -200,24 +206,52 @@ internal fun <T> ConnectedChoiceRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    Row(
-        modifier.selectableGroup(),
+    val horizontalPadding = 8.dp
+    ButtonGroup(
+        modifier = modifier.selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+        verticalAlignment = Alignment.CenterVertically,
+        overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it, enabled = enabled) },
     ) {
-        options.forEachIndexed { i, option ->
-            ToggleButton(
-                checked = option == selected,
-                onCheckedChange = { onSelect(option) },
-                modifier = Modifier.weight(1f),
-                enabled = enabled,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                shapes =
-                    when (i) {
-                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                        options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                    },
-            ) { Text(label(option)) }
+        options.forEachIndexed { index, option ->
+            val checked = option == selected
+            val optionLabel = label(option)
+            val choiceSemantics =
+                Modifier.semantics {
+                    role = Role.RadioButton
+                    this.selected = checked
+                }
+            customItem(
+                buttonGroupContent = {
+                    val interaction = remember { MutableInteractionSource() }
+                    ToggleButton(
+                        checked = checked,
+                        onCheckedChange = { onSelect(option) },
+                        modifier = choiceSemantics.weight(1f).animateWidth(interaction, compressionLimit = horizontalPadding),
+                        enabled = enabled,
+                        contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 8.dp),
+                        interactionSource = interaction,
+                        shapes =
+                            when (index) {
+                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                            },
+                    ) { Text(optionLabel, textAlign = TextAlign.Center) }
+                },
+                menuContent = { menu ->
+                    DropdownMenuItem(
+                        text = { Text(optionLabel) },
+                        modifier = choiceSemantics,
+                        enabled = enabled,
+                        leadingIcon = { RadioButton(selected = checked, onClick = null, enabled = enabled) },
+                        onClick = {
+                            menu.dismiss()
+                            onSelect(option)
+                        },
+                    )
+                },
+            )
         }
     }
 }
@@ -257,7 +291,7 @@ fun UsageAccessCard(modifier: Modifier = Modifier) {
                     "until then they go A to Z.",
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Button(onClick = { context.startActivity(context.usageAccessSettings()) }) {
+            Button(onClick = { context.startActivity(context.usageAccessSettings()) }, shapes = ButtonDefaults.shapes()) {
                 Text("Allow Usage access")
             }
         }
