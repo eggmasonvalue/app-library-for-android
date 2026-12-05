@@ -8,8 +8,8 @@ App Library sorts your apps into folders you can pin as home-screen widgets. It'
 
 | Widgets | Folder panel |
 | --- | --- |
-| ![Three widget looks on the home screen](docs/screenshots/widgets.png) | ![Frosted folder panel](docs/screenshots/folder.png) |
-| Three looks on one pane: Card (5×2), Icons (1×4), and Icons & name (4×1) | Frosted folder panel opened from a widget's last tile |
+| ![Bare icon folders and a translucent card widget on the home screen](docs/screenshots/widgets.png) | ![Frosted Food & Groceries folder panel opened from a home-screen widget](docs/screenshots/folder.png) |
+| Bare Icons widgets alongside a translucent Card widget | Frosted folder panel opened from a widget's folder tile |
 
 ### In the app
 
