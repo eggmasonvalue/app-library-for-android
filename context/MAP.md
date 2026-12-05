@@ -10,8 +10,8 @@ Source lives under `app/src/main/kotlin/dev/eggmasonvalue/applibrary/`.
 | `gradle/libs.versions.toml` | Version catalog, the single source for dependency versions |
 | `app/` | The app (`dev.eggmasonvalue.applibrary`) |
 | `app/…/AppLibrary.kt` | `Application`: owns `LibraryStore` and `Sorter`; redraws widgets when the library changes |
-| `app/…/apps/` | Installed apps (`LauncherApps`), usage ordering (`UsageStatsManager`), icon bitmap cache (memory + disk) |
-| `app/…/library/` | `Library` model persisted as `files/library.json`; `Sorter` runs Gemini Nano (full sort, placing new apps) |
+| `app/…/apps/` | Installed apps (`LauncherApps`), usage ordering (`UsageStatsManager`), icon bitmap cache, and the v2 `AppProfile` prompt/cache model |
+| `app/…/library/` | `Library` persists automatic and optional overlapping user categories in `files/library.json`; `Sorter` runs Gemini Nano (full sort, placing new apps) |
 | `app/…/widget/` | Remote Compose widgets: providers and receivers (`Widgets.kt`), per-widget setup (`WidgetSpecs`), what a widget shows (`Section`), home-grid table (`Grid.kt`), card grid (`CardLayout.kt`), drawing (`Tiles.kt`) |
 | `app/…/ui/` | Activities: `MainActivity` (sort, library, add to Home), `ConfigureActivity` (widget category and look), `FolderActivity` (frosted panel); theme and OS fonts (`Theme.kt`) |
 | `context/` | Agent-maintained docs: this map, decisions, conventions, and the approved v2 classification plan (`V2_PLAN.md`) |
