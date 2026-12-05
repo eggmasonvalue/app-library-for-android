@@ -4,10 +4,19 @@ App Library sorts your apps into folders you can pin as home-screen widgets. It'
 
 ## Screenshots
 
-| Library | Ontology | Sort evidence | Refine preview | Settings |
+### On the home screen
+
+| Widgets | Folder panel |
+| --- | --- |
+| ![Three widget looks on the home screen](docs/screenshots/widgets.png) | ![Frosted folder panel](docs/screenshots/folder.png) |
+| Three looks on one pane: Card (5×2), Icons (1×4), and Icons & name (4×1) | Frosted folder panel opened from a widget's last tile |
+
+### In the app
+
+| Library | Refine preview | Ontology | Sort evidence | Settings |
 | --- | --- | --- | --- | --- |
-| ![Library with automatic folders](docs/screenshots/library.png) | ![Editable category rules](docs/screenshots/ontology.png) | ![Folder contents with placement badges](docs/screenshots/trace.png) | ![Preview of a folder rename](docs/screenshots/refine.png) | ![Provider settings with a masked key](docs/screenshots/settings.png) |
-| Browse and pin folders | Edit category rules | See scores and guardrails | Review before applying | Choose a provider |
+| ![Library with automatic folders](docs/screenshots/library.png) | ![Preview of moving MedPlus](docs/screenshots/refine.png) | ![Editable category rules](docs/screenshots/ontology.png) | ![Folder contents with placement badges](docs/screenshots/trace.png) | ![Provider settings with a masked key](docs/screenshots/settings.png) |
+| Browse and pin folders | Move MedPlus on-device, 0 cloud tokens | Edit category rules | See scores and guardrails | Choose a provider |
 
 ## What you need
 
