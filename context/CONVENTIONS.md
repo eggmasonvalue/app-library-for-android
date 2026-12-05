@@ -11,5 +11,5 @@
 - Take every colour from a dynamic palette role (`createThemedRemoteColor` in widgets, `colorScheme()` in activities); pick roles by Material 3 meaning.
 - Fade a themed widget colour with a layer `alpha` modifier, never `RemoteColor.copy(alpha)`.
 - Set text in the OS families: `SystemFonts` in widgets, `AppTheme` in activities.
-- Widgets draw persisted state, installed apps and usage only; never call Gemini Nano from a widget path.
+- Widgets draw persisted state, installed apps and usage only; never call a model from a widget path.
 - Log with tag `AppLibrary`.
