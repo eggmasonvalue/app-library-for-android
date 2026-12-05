@@ -152,6 +152,16 @@ class DecisionClientTest {
     }
 
     @Test
+    fun questionIdsMustMatchProviderFormat() {
+        val client = GeminiDecisionClient("unused")
+        val question = Question.Noul("Is this valid?")
+        client.validateQuestions(listOf("a", "Az_9-", "x".repeat(64)).associateWith { question })
+        for (id in listOf("7:1", "5:0", "", "app score", "é", "q\n", "x".repeat(65))) {
+            assertThrows(IllegalArgumentException::class.java) { client.validateQuestions(mapOf(id to question)) }
+        }
+    }
+
+    @Test
     fun settingsFactorySelectsProvidersAndLimits() {
         val gemini = DecisionClient.forSettings(Settings())
         val clef = DecisionClient.forSettings(Settings(provider = Provider.CLOUDFLARE_CLEF))
@@ -163,7 +173,7 @@ class DecisionClientTest {
         for (client in listOf(clef, flash)) assertEquals(64, client.maxQuestionsPerRequest)
         for (client in listOf(gemini, clef, flash)) {
             assertEquals(255, client.maxOptionsPerChoice)
-            assertEquals(8, client.recommendedBatchSize)
+            assertEquals(12, client.recommendedBatchSize)
         }
     }
 

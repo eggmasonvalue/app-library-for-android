@@ -42,32 +42,79 @@ class SynthesizerTest {
     }
 
     @Test
-    fun `split parent absorbs a sparse leaf via runner up or largest sibling`() {
+    fun `singleton sibling fallback prefers score over size but does not break up pairs`() {
         val ontology = Ontology(domains = listOf(cluster))
         val dense = batch("alpha", 8) + batch("beta", 6)
-        val scored = app("sparse", mapOf("cluster" to 1.0), mapOf("cluster" to stage2("gamma" to 0.8, "beta" to 0.20)))
-        val noRunnerUp = batch("gamma", 1).single()
-        assertEquals("beta", run(ontology, dense + scored).folder("sparse"))
-        val sibling = run(ontology, dense + noRunnerUp)
-        assertEquals("alpha", sibling.folder("gamma0"))
-        assertTrue(
-            sibling.traces
-                .getValue("gamma0")
-                .guardrails
-                .any { "Absorbed gamma into alpha" == it },
-        )
-        assertEquals(listOf("alpha", "beta"), run(ontology, dense + batch("gamma", 3)).categories.map { it.name })
+        val sparse = app("sparse", mapOf("cluster" to 1.0), mapOf("cluster" to stage2("gamma" to 0.79, "beta" to 0.2, "alpha" to 0.01)))
+        assertEquals("beta", run(ontology, dense + sparse).folder("sparse"))
+        val paired = sparse.copy(profile = sparse.profile.copy(key = "paired"))
+        assertEquals(setOf("sparse", "paired"), run(ontology, dense + sparse + paired).categories.single { it.name == "gamma" }.apps)
+    }
+
+    @Test
+    fun `split media keeps Games and Sports as separate three-app folders`() {
+        val keys =
+            mapOf(
+                "video_tv" to keys("video", 6),
+                "music_audio" to keys("music", 6),
+                "news_reading" to keys("news", 13),
+                "games" to listOf("Matiks", "Mekorama", "LIMBO"),
+                "sports" to listOf("Formula E", "Sofascore", "FPL"),
+            )
+        val output = auditSort("media_news", keys, "news_reading" to 0.003)
+        assertEquals(keys.getValue("games").toSet(), output.categories.single { it.name == "Games" }.apps)
+        assertEquals(keys.getValue("sports").toSet(), output.categories.single { it.name == "Sports" }.apps)
+        assertEquals(keys.getValue("news_reading").toSet(), output.categories.single { it.name == "News & Reading" }.apps)
+    }
+
+    @Test
+    fun `split shopping does not absorb events into groceries`() {
+        val events = listOf("District", "Urban Company")
+        val groceries = keys("groceries", 10)
+        val output =
+            auditSort(
+                "shopping_food",
+                mapOf("food_groceries" to groceries, "shopping" to keys("shopping", 4), "events_services" to events),
+                "food_groceries" to 0.002,
+            )
+        assertEquals(events.toSet(), output.categories.single { it.name == "Events & Services" }.apps)
+        assertEquals(groceries.toSet(), output.categories.single { it.name == "Food & Groceries" }.apps)
+    }
+
+    @Test
+    fun `split security does not absorb VPNs into authentication`() {
+        val vpns = listOf("Proton VPN", "NetGuard")
+        val passwords = keys("passwords", 7)
+        val output =
+            auditSort(
+                "security_id",
+                mapOf("passwords_auth" to passwords, "gov_id_safety" to keys("gov_id", 4), "vpn_privacy" to vpns),
+                "passwords_auth" to 0.01,
+            )
+        assertEquals(vpns.toSet(), output.categories.single { it.name == "Privacy & VPN" }.apps)
+        assertEquals(passwords.toSet(), output.categories.single { it.name == "Passwords & Auth" }.apps)
+    }
+
+    @Test
+    fun `split parent combines tiny leaves in a shared remainder`() {
+        val ontology = Ontology(domains = listOf(cluster.copy(leaves = cluster.leaves + leaf("delta"))))
+        val dense = batch("alpha", 4) + batch("beta", 4)
+        for (count in 1..2) {
+            val tiny = batch("gamma", count) + batch("delta", 1)
+            val output = run(ontology, dense + tiny)
+            assertEquals(tiny.map { it.profile.key }.toSet(), output.categories.single { it.name == "cluster" }.apps)
+        }
     }
 
     @Test
     fun `orphan can reach collapsed or split survivors and stays when no folder survives`() {
         val ontology = Ontology(domains = listOf(cluster, outside))
-        val orphan = app("orphan", mapOf("outside" to 0.7, "cluster" to 0.3), mapOf("cluster" to stage2("beta" to 1.0)))
+        val orphan = app("orphan", mapOf("outside" to 0.75, "cluster" to 0.25), mapOf("cluster" to stage2("beta" to 1.0)))
         assertEquals("cluster", run(ontology, batch("alpha", 3) + orphan).folder("orphan"))
         assertEquals("beta", run(ontology, batch("alpha", 4) + batch("beta", 4) + orphan).folder("orphan"))
         assertEquals("outside", run(ontology, listOf(orphan)).folder("orphan"))
-        val low = orphan.copy(stage1 = Stage1Result(mapOf("outside" to 0.9, "cluster" to 0.1), 1.0, 1.0))
-        assertEquals("cluster", run(ontology, batch("alpha", 3) + low).folder("orphan"))
+        val low = orphan.copy(stage1 = Stage1Result(mapOf("outside" to 0.751, "cluster" to 0.249), 1.0, 1.0))
+        assertEquals("outside", run(ontology, batch("alpha", 3) + low).folder("orphan"))
     }
 
     @Test
@@ -246,6 +293,24 @@ class SynthesizerTest {
         assertEquals("Other", output.folder("unevaluated"))
         assertFalse(output.traces.getValue("unevaluated").outOfOntology)
     }
+
+    private fun auditSort(
+        domainId: String,
+        appsByLeaf: Map<String, List<String>>,
+        weakAlternative: Pair<String, Double>,
+    ): SynthesisOutput {
+        val ontology = DefaultOntology.create()
+        val scores =
+            appsByLeaf.flatMap { (leaf, keys) ->
+                keys.map { key -> app(key, mapOf(domainId to 1.0), mapOf(domainId to stage2(weakAlternative, leaf to 0.93))) }
+            }
+        return run(ontology, scores)
+    }
+
+    private fun keys(
+        prefix: String,
+        count: Int,
+    ): List<String> = List(count) { "$prefix$it" }
 
     private fun guardrail(
         target: String,

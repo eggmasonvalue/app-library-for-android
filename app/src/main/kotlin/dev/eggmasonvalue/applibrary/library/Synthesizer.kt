@@ -28,7 +28,7 @@ data class SynthesisOutput(
 
 object Synthesizer {
     private const val CLEAR_NO = 0.30
-    private const val ORPHAN_MIN_SCORE = 0.20
+    private const val ORPHAN_MIN_SCORE = 0.25
     private const val UTILITIES = "utilities_system"
     private const val OTHER = "Other"
 
@@ -82,7 +82,6 @@ object Synthesizer {
     private data class Folder(
         val name: String,
         val pinned: Boolean,
-        val temporary: Boolean = false,
     )
 
     fun synthesize(
@@ -95,19 +94,21 @@ object Synthesizer {
         val wins = rankings.mapNotNull { it.winner }.groupingBy { it }.eachCount()
         val folders = linkedMapOf<Target, Folder>()
         val destinations = mutableMapOf<Target, Target>()
+        val splitParents = mutableSetOf<Target>()
         var utilities: Target? = null
         for (domain in domains) {
             val parent = Target(domain.id)
             val leaves = domain.enabledLeaves()
             val split = leaves.count { !it.pinned && wins.getOrDefault(Target(domain.id, it.id), 0) >= ontology.minSplitSize } >= 2
+            if (split) splitParents += parent
             folders[parent] = Folder(domain.name, domain.pinned)
             destinations[parent] = parent
             if (domain.id == UTILITIES) utilities = parent
             for (leaf in leaves) {
                 val target = Target(domain.id, leaf.id)
-                val temporary = split && !leaf.pinned && wins.getOrDefault(target, 0) < ontology.minSplitSize
-                folders[target] = Folder(leaf.name, leaf.pinned, temporary)
-                destinations[target] = if (split || leaf.pinned) target else parent
+                folders[target] = Folder(leaf.name, leaf.pinned)
+                val canStandAlone = split && wins.getOrDefault(target, 0) >= ontology.minFolderSize
+                destinations[target] = if (leaf.pinned || canStandAlone) target else parent
                 if (leaf.id == UTILITIES) utilities = target
             }
         }
@@ -119,11 +120,7 @@ object Synthesizer {
                     if (!ranking.outOfOntology) ranking.notes += "No evaluated category; using fallback"
                     fallback
                 } else {
-                    destinations.getValue(winner).also { target ->
-                        if (target != winner && folders.getValue(target).name != folders.getValue(winner).name) {
-                            ranking.notes += "Collapsed ${folders.getValue(winner).name} into ${folders.getValue(target).name}"
-                        }
-                    }
+                    destinations.getValue(winner)
                 }
             }
 
@@ -134,29 +131,64 @@ object Synthesizer {
                 val folder = folders.getValue(target)
                 apps.isNotEmpty() && (
                     folder.pinned || folder.name == OTHER || apps.any { it.winner == null } ||
-                        (!folder.temporary && apps.size >= ontology.minFolderSize)
+                        apps.size >= ontology.minFolderSize
                 )
             }
-        val survivorsBySize = survivors.sortedByDescending { initial.getValue(it).size }
         val survivorSet = survivors.toSet()
         val placed = mutableMapOf<Target, MutableSet<String>>()
         val traces = linkedMapOf<String, SortTrace>()
+        val unresolved = mutableMapOf<Target, MutableList<Ranking>>()
+
+        fun place(
+            ranking: Ranking,
+            source: Target,
+            target: Target,
+        ) {
+            val key = ranking.app.profile.key
+            val category = folders.getValue(target).name
+            val winner = ranking.winner
+            if (winner != null && winner != source && winner != target && folders.getValue(winner).name != folders.getValue(source).name) {
+                ranking.notes += "Collapsed ${folders.getValue(winner).name} into ${folders.getValue(source).name}"
+            }
+            if (source != target) ranking.notes += "Absorbed ${folders.getValue(source).name} into $category"
+            placed.getOrPut(target) { linkedSetOf() }.add(key)
+            traces[key] = ranking.trace(category)
+        }
+
         for ((source, apps) in initial) {
+            val parent = Target(source.domainId)
             for (ranking in apps) {
                 val target =
-                    if (source in survivorSet) {
-                        source
+                    source.takeIf { it in survivorSet }
+                        ?: bestSurvivingTarget(ranking, destinations, survivorSet)
+                        ?: parent.takeIf { it in survivorSet }
+                if (target != null) {
+                    place(ranking, source, target)
+                } else {
+                    unresolved.getOrPut(parent) { mutableListOf() }.add(ranking)
+                }
+            }
+        }
+
+        for ((parent, apps) in unresolved) {
+            // Recover tiny leaf folders only when the parent remainder could not survive on its own.
+            val byLeaf = apps.groupBy { if (parent in splitParents) checkNotNull(it.winner) else parent }
+            for ((target, members) in byLeaf) {
+                if (members.size >= 2) members.forEach { place(it, destinations.getValue(checkNotNull(it.winner)), target) }
+            }
+            val singles = byLeaf.values.filter { it.size == 1 }.flatten()
+            for (ranking in singles) {
+                val source = destinations.getValue(checkNotNull(ranking.winner))
+                val target =
+                    if (singles.size >= 2 || byLeaf[parent].orEmpty().size >= 2) {
+                        parent
                     } else {
-                        bestSurvivingTarget(ranking, destinations, survivorSet)
-                            ?: survivorsBySize.firstOrNull { it.domainId == source.domainId }
-                            ?: survivorsBySize.firstOrNull()
-                            ?: source
+                        ranking.candidates
+                            .firstOrNull {
+                                it.target.domainId == parent.domainId && it.target.leafId != null && it.target in survivorSet
+                            }?.target ?: source
                     }
-                val key = ranking.app.profile.key
-                val category = folders.getValue(target).name
-                if (source != target) ranking.notes += "Absorbed ${folders.getValue(source).name} into $category"
-                placed.getOrPut(target) { linkedSetOf() }.add(key)
-                traces[key] = ranking.trace(category)
+                place(ranking, source, target)
             }
         }
 

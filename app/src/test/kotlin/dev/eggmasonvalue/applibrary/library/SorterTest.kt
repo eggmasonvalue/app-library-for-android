@@ -9,7 +9,6 @@ import dev.eggmasonvalue.applibrary.decision.Question
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Collections
@@ -51,12 +50,7 @@ class SorterTest {
                 leafCalls
                     .flatMap { call ->
                         call.apps.map {
-                            it to
-                                call.state
-                                    .getJSONObject("leaves")
-                                    .keys()
-                                    .next()
-                                    .substringBefore('_')
+                            it to call.state.getJSONObject("domain").getString("id")
                         }
                     }.groupBy({ it.first }, { it.second })
                     .mapValues { it.value.toSet() }
@@ -70,24 +64,25 @@ class SorterTest {
                 ),
                 evaluated,
             )
-            for (call in parentCalls + leafCalls) {
-                val isParent = call.state.has("domains")
-                val criteria =
-                    if (isParent) {
-                        ontology.domains.associate { it.id to criteriaText(it.what, it.notFor, it.examples) }
-                    } else {
-                        ontology.domains.flatMap { it.enabledLeaves() }.associate { it.id to criteriaText(it.what, it.notFor, it.examples) }
-                    }
-                call.apps.indices.forEach { i ->
-                    val choice = call.questions.getValue(if (isParent) "a${i}_domain" else "a${i}_leaf") as Question.Choice
-                    val fit = call.questions.getValue(if (isParent) "a${i}_fits" else "a${i}_leaf_fits") as Question.Noul
-                    assertTrue("`apps[$i]`" in choice.instructions)
-                    assertTrue("`apps[$i]`" in fit.instructions)
-                    assertNotNull(fit.trueCriteria)
-                    assertNotNull(fit.falseCriteria)
-                    assertEquals(if (isParent) 3 else 2, choice.criteria.size)
-                    assertTrue(choice.criteria.all { (id, text) -> criteria.getValue(id) in text })
+            for (call in parentCalls) {
+                val domains = call.state.getJSONObject("domains")
+                assertEquals(3, domains.length())
+                for (domain in ontology.domains) {
+                    assertDefinition(domains.getJSONObject(domain.id), domain.name, domain.what, domain.notFor, domain.examples)
                 }
+                assertCompanions(call, "domains", "domain", "fits", ontology.domains.associate { it.id to it.name })
+            }
+            for (call in leafCalls) {
+                val context = call.state.getJSONObject("domain")
+                val domain = ontology.domains.single { it.id == context.getString("id") }
+                assertEquals(domain.name, context.getString("name"))
+                assertEquals(domain.what, context.getString("what"))
+                val leaves = call.state.getJSONObject("leaves")
+                assertEquals(2, leaves.length())
+                for (leaf in domain.enabledLeaves()) {
+                    assertDefinition(leaves.getJSONObject(leaf.id), leaf.name, leaf.what, leaf.notFor, leaf.examples)
+                }
+                assertCompanions(call, "leaves", "leaf", "leaf_fits", domain.enabledLeaves().associate { it.id to it.name })
             }
             assertTrue("Waiting for rate limit (18s)…" in progress)
             assertEquals(keys.toSet(), result.library.placed)
@@ -166,9 +161,6 @@ class SorterTest {
                 FakeDecisionClient(maxQuestionsPerRequest = 4) { key, id, question ->
                     when {
                         id.endsWith("_category") -> {
-                            val choice = question as Question.Choice
-                            assertTrue("Not for:" in choice.criteria.getValue("Alpha"))
-                            assertEquals("Custom", choice.criteria["Custom"])
                             val name = if (key == "new_one") "Alpha" else "Custom"
                             Answer.ChoiceAnswer(name, mapOf(name to 1.0), 1.0)
                         }
@@ -211,6 +203,12 @@ class SorterTest {
             assertEquals(setOf("old"), result["Blank"]!!.apps)
             assertEquals(setOf("new_one", "new_two"), result["Also yes"]!!.apps)
             assertEquals(library.sortedAt, result.sortedAt)
+            val call = client.calls.single { it.state.has("categories") }
+            val categories = call.state.getJSONObject("categories")
+            val alpha = ontology.domains.first()
+            assertDefinition(categories.getJSONObject("Alpha"), alpha.name, alpha.what, alpha.notFor, alpha.examples)
+            assertDefinition(categories.getJSONObject("Custom"), "Custom", "Custom", "", emptyList())
+            assertCompanions(call, "categories", "category", "fits", mapOf("Alpha" to "Alpha", "Custom" to "Custom"))
             val queryCalls = client.calls.filterNot { it.state.has("categories") }
             assertEquals(listOf(2, 4), queryCalls.map { it.questions.size }.sorted())
         }
@@ -224,6 +222,43 @@ class SorterTest {
             assertEquals(setOf("old", "new"), result["Alpha"]!!.apps)
             assertTrue(client.calls.isEmpty())
         }
+
+    private fun assertDefinition(
+        definition: JSONObject,
+        name: String,
+        what: String,
+        notFor: String,
+        examples: List<String>,
+    ) {
+        assertEquals(name, definition.getString("name"))
+        assertEquals(what, definition.getString("what"))
+        assertEquals(notFor, definition.getString("not_for"))
+        assertEquals(examples, definition.getJSONArray("examples").strings())
+    }
+
+    private fun assertCompanions(
+        call: Call,
+        key: String,
+        choiceSuffix: String,
+        fitSuffix: String,
+        names: Map<String, String>,
+    ) {
+        for (i in call.apps.indices) {
+            val choice = call.questions.getValue("a${i}_$choiceSuffix") as Question.Choice
+            val fit = call.questions.getValue("a${i}_$fitSuffix") as Question.Noul
+            assertTrue("`$key`" in choice.instructions)
+            assertTrue("`$key`" in fit.instructions)
+            assertTrue("`$key`" in checkNotNull(fit.trueCriteria))
+            assertTrue("`$key`" in checkNotNull(fit.falseCriteria))
+            assertEquals(
+                names.mapValues { (id, name) ->
+                    val pointer = if (key == "categories") "$key[${JSONObject.quote(id)}]" else "$key.$id"
+                    "$name — see `$pointer`"
+                },
+                choice.criteria,
+            )
+        }
+    }
 
     private fun fullSortAnswer(
         key: String,

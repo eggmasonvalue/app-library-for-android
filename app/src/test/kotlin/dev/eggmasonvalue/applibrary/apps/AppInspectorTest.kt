@@ -1,12 +1,125 @@
 package dev.eggmasonvalue.applibrary.apps
 
+import android.content.res.XmlResourceParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.xmlpull.v1.XmlPullParser
+import java.io.StringReader
+import java.lang.reflect.Proxy
+import javax.xml.stream.XMLInputFactory
+import javax.xml.stream.XMLStreamConstants
 
 class AppInspectorTest {
+    @Test
+    fun readsBaseAndFeatureManifestsWithoutLettingConfigSplitReplaceThem() {
+        val paths = mutableListOf<String>()
+        val manifest =
+            readApkManifests("base.apk", arrayOf("split_pay.apk", "split_config.xxhdpi.apk")) { apk ->
+                paths += apk.name
+                when (apk.name) {
+                    "base.apk" -> parse("""<application><activity android:name=".MainActivity"/></application>""")
+                    "split_pay.apk" -> parse("""<application><activity android:name=".PayActivity"/></application>""")
+                    else -> parse("""<application android:hasCode="false"/>""")
+                }
+            }
+        assertEquals(listOf("base.apk", "split_pay.apk", "split_config.xxhdpi.apk"), paths)
+        assertEquals(listOf("example.MainActivity", "example.PayActivity"), manifest.components.map { it.name })
+        assertTrue(manifest.complete)
+    }
+
+    @Test
+    fun unreadableSplitDoesNotDiscardBaseSignalsOrMarkThemCacheable() {
+        val manifest =
+            readApkManifests("base.apk", arrayOf("split_pay.apk")) { apk ->
+                if (apk.name == "base.apk") parse("""<application><service android:name="SyncService"/></application>""") else null
+            }
+        assertEquals("example.SyncService", manifest.components.single().name)
+        assertFalse(manifest.complete)
+    }
+
+    @Test
+    fun combinesNamespacedDataTagsAndResolvesResourceBackedFilterValues() {
+        val manifest =
+            parse(
+                """
+                <queries><activity android:name=".NotAnApplicationActivity"/></queries>
+                <application>
+                    <activity android:name="org.example.PayActivity">
+                        <intent-filter>
+                            <action android:name="android.intent.action.VIEW"/>
+                            <data android:scheme="@1" scheme="https"/>
+                            <data android:host="@2"/>
+                        </intent-filter>
+                    </activity>
+                    <activity-alias android:name=".CheckoutAlias" android:targetActivity="MainActivity">
+                        <intent-filter>
+                            <action android:name="android.intent.action.VIEW"/>
+                            <data android:scheme="@3"/>
+                            <data android:mimeType="@4"/>
+                            <data android:host="@5"/>
+                        </intent-filter>
+                        <intent-filter><data android:scheme="upi"/></intent-filter>
+                    </activity-alias>
+                </application>
+                """.trimIndent(),
+                strings = mapOf(1 to "https", 2 to "brand.example.com", 3 to "upi", 4 to "image/png"),
+            )
+        val (web, alias) = manifest.components
+        assertEquals(2, manifest.components.size)
+        assertEquals("org.example.PayActivity", web.name)
+        assertEquals(setOf("https"), web.filters.single().schemes)
+        assertEquals(setOf("brand.example.com"), web.filters.single().hosts)
+        assertEquals("example.CheckoutAlias", alias.name)
+        assertEquals("example.MainActivity", alias.aliasTarget)
+        assertTrue(alias.filters.first().handlesUpi())
+        assertEquals(listOf("ACTION_VIEW:upi", "ACTION_VIEW:image/*"), alias.filters.first().capabilities())
+        assertTrue(
+            alias.filters
+                .first()
+                .hosts
+                .isEmpty(),
+        )
+        assertFalse(alias.filters.last().handlesUpi())
+    }
+
+    @Test
+    fun keepsParsingAfterUnreadableShortcutResource() {
+        val manifest =
+            parse(
+                """
+                <application>
+                    <activity android:name=".MainActivity">
+                        <meta-data android:name="android.app.shortcuts" android:resource="@1"/>
+                    </activity>
+                    <activity android:name="com.amazon.mShop.payment.upi.UPIIntentHandler">
+                        <intent-filter>
+                            <action android:name="android.intent.action.VIEW"/>
+                            <data android:scheme="upi"/>
+                        </intent-filter>
+                        <meta-data android:name="android.app.shortcuts" android:resource="@2"/>
+                    </activity>
+                </application>
+                """.trimIndent(),
+                loadShortcuts = { if (it == 2) listOf("Pay") else null },
+            )
+        assertFalse(manifest.complete)
+        assertTrue(
+            manifest.components
+                .first()
+                .shortcuts
+                .isEmpty(),
+        )
+        val handler = manifest.components.last()
+        assertEquals(listOf("Pay"), handler.shortcuts)
+        val packageHandlesUpi = handler.filters.single().handlesUpi()
+        val handlers = mapOf(handler.name to handler.aliasTarget)
+        assertTrue(scopeUpiIntent(packageHandlesUpi, true, handlers, "com.amazon.mShop.amazonpay.AmazonPayHomeActivityAlias", "Amazon"))
+        assertFalse(scopeUpiIntent(packageHandlesUpi, true, handlers, "com.amazon.mShop.home.HomeActivity", "Amazon Shopping"))
+    }
+
     @Test
     fun normalizesHostsAndKeepsWebApkHostsFirst() {
         assertEquals(
@@ -145,5 +258,64 @@ class AppInspectorTest {
         assertTrue(scopeUpiIntent(true, true, emptyMap(), "example.MainActivity", "Example Wallet"))
         assertTrue(scopeUpiIntent(true, true, emptyMap(), "example.my_payment_launcher", "Example"))
         assertFalse(scopeUpiIntent(false, true, emptyMap(), "example.AmazonPayActivity", "Amazon Pay"))
+    }
+
+    // Back the pull parser with real XML nesting and simulate compiled references with numeric IDs.
+    private fun parse(
+        body: String,
+        strings: Map<Int, String> = emptyMap(),
+        loadShortcuts: (Int) -> List<String>? = { error("Unexpected shortcut resource $it") },
+    ): ManifestSignals {
+        val document = """<manifest xmlns:android="http://schemas.android.com/apk/res/android">$body</manifest>"""
+        val reader = XMLInputFactory.newFactory().createXMLStreamReader(StringReader(document))
+        var depth = 0
+        var event = XmlPullParser.START_DOCUMENT
+        val parser =
+            Proxy.newProxyInstance(javaClass.classLoader, arrayOf(XmlResourceParser::class.java)) { _, method, args ->
+                when (method.name) {
+                    "next" -> {
+                        if (event == XmlPullParser.END_TAG) depth--
+                        do {
+                            event =
+                                when (reader.next()) {
+                                    XMLStreamConstants.START_ELEMENT -> XmlPullParser.START_TAG.also { depth++ }
+                                    XMLStreamConstants.END_ELEMENT -> XmlPullParser.END_TAG
+                                    XMLStreamConstants.END_DOCUMENT -> XmlPullParser.END_DOCUMENT
+                                    else -> XmlPullParser.TEXT
+                                }
+                        } while (event == XmlPullParser.TEXT)
+                        event
+                    }
+
+                    "getEventType" -> {
+                        event
+                    }
+
+                    "getDepth" -> {
+                        depth
+                    }
+
+                    "getName" -> {
+                        reader.localName
+                    }
+
+                    "getAttributeValue" -> {
+                        reader.getAttributeValue(args[0] as String, args[1] as String)
+                    }
+
+                    "getAttributeResourceValue" -> {
+                        reader.getAttributeValue(args[0] as String, args[1] as String)?.removePrefix("@")?.toIntOrNull() ?: args[2]
+                    }
+
+                    else -> {
+                        error("Unexpected parser method: ${method.name}")
+                    }
+                }
+            } as XmlResourceParser
+        return try {
+            parseManifest(parser, "example", strings::get, loadShortcuts)
+        } finally {
+            reader.close()
+        }
     }
 }

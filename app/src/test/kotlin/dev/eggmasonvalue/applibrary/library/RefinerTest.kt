@@ -6,6 +6,7 @@ import dev.eggmasonvalue.applibrary.decision.Answer
 import dev.eggmasonvalue.applibrary.decision.DecisionClient
 import dev.eggmasonvalue.applibrary.decision.DecisionResult
 import dev.eggmasonvalue.applibrary.decision.Question
+import dev.eggmasonvalue.applibrary.decision.validateQuestions
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -329,7 +330,7 @@ class RefinerTest {
             questions: Map<String, Question>,
             onStatus: ((String) -> Unit)?,
         ): DecisionResult {
-            assertTrue(questions.size <= maxQuestionsPerRequest)
+            validateQuestions(questions)
             val apps = state.getJSONArray("apps")
             val answers =
                 questions.mapValues { (_, question) ->

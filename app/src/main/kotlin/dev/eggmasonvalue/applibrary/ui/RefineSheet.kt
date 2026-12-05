@@ -77,6 +77,17 @@ internal sealed interface RefineRequest {
     ) : RefineRequest
 }
 
+private val ErrorWhitespace = Regex("\\s+")
+private const val ERROR_SUMMARY_LIMIT = 180
+
+private fun String.errorSummary(): String {
+    val summary = trim().replace(ErrorWhitespace, " ")
+    if (summary.length <= ERROR_SUMMARY_LIMIT) return summary
+    val prefix = summary.take(ERROR_SUMMARY_LIMIT - 1)
+    val end = if (summary[prefix.length].isWhitespace()) prefix else prefix.substringBeforeLast(' ', prefix)
+    return end.trimEnd() + "…"
+}
+
 private data class PreviewIssue(
     val message: String,
     val needsSettings: Boolean = false,
@@ -300,7 +311,7 @@ private fun RefineInput(
                 item("issue") {
                     NoticeCard(
                         title = if (failure.needsSettings) "Check your decision provider" else "Couldn't make a preview",
-                        message = failure.message,
+                        message = failure.message.errorSummary(),
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         error = !failure.needsSettings,
                         actions =
@@ -366,7 +377,7 @@ private fun PreviewContent(
         }
     val message =
         when {
-            applyError != null -> applyError
+            applyError != null -> applyError.errorSummary()
             base != library -> "Your library changed. Go back and generate a new preview."
             sorting -> "Wait for sorting to finish before applying changes."
             proposed == base -> "No changes to apply with this selection."

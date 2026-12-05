@@ -70,7 +70,7 @@ class DecisionException(
 interface DecisionClient {
     val maxQuestionsPerRequest: Int
     val maxOptionsPerChoice: Int
-    val recommendedBatchSize: Int get() = 8
+    val recommendedBatchSize: Int get() = 12
 
     suspend fun decide(
         state: JSONObject,
@@ -99,8 +99,11 @@ interface DecisionClient {
     }
 }
 
+private val questionIdPattern = Regex("^[A-Za-z0-9_-]{1,64}$")
+
 internal fun DecisionClient.validateQuestions(questions: Map<String, Question>) {
     require(questions.size in 1..maxQuestionsPerRequest) { "Expected 1 to $maxQuestionsPerRequest questions" }
+    require(questions.keys.all(questionIdPattern::matches)) { "Question IDs must be 1-64 characters matching [A-Za-z0-9_-]+" }
     require(questions.values.filterIsInstance<Question.Choice>().all { it.criteria.size <= maxOptionsPerChoice }) {
         "Choice questions support at most $maxOptionsPerChoice options"
     }

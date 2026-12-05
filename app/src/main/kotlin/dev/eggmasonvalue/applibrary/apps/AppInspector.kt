@@ -46,10 +46,15 @@ class AppInspector(
                             return@recover cached.profile
                         }
 
-                        val manifest = manifests.getOrPut(pkg) { recover("reading manifest for $pkg") { readManifest(pm, pkg) } }
+                        val manifest =
+                            manifests.getOrPut(pkg) {
+                                info.applicationInfo?.let { appInfo ->
+                                    recover("reading manifests for $pkg") { readInstalledManifests(pm, appInfo) }
+                                }
+                            }
                         val profile = inspectPackage(pm, app, base, info, manifest)
                         // Retry incomplete APK reads next time rather than persisting a degraded profile.
-                        if (manifest?.shortcutsComplete == true) {
+                        if (manifest?.complete == true) {
                             cache[app.key] = CachedProfile(stamp, profile)
                             dirty = true
                         }
@@ -158,7 +163,7 @@ class AppInspector(
 }
 
 private const val TAG = "AppLibrary"
-private const val CACHE_VERSION = 1
+private const val CACHE_VERSION = 2
 private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
 private const val WEBAPK_PACKAGE = "org.chromium.webapk."
 private const val WEBAPK_METADATA = "org.chromium.webapk.shell_apk."
@@ -258,13 +263,13 @@ private fun writeCache(
     }
 }
 
-private data class ManifestSignals(
+internal data class ManifestSignals(
     val components: List<ManifestComponent>,
     val metadata: Set<String>,
-    val shortcutsComplete: Boolean,
+    val complete: Boolean,
 )
 
-private data class ManifestComponent(
+internal data class ManifestComponent(
     val kind: String,
     val name: String,
     val permission: String?,
@@ -273,7 +278,7 @@ private data class ManifestComponent(
     val shortcuts: MutableList<String> = mutableListOf(),
 )
 
-private class ManifestFilter {
+internal class ManifestFilter {
     val actions = linkedSetOf<String>()
     val categories = linkedSetOf<String>()
     val schemes = linkedSetOf<String>()
@@ -293,83 +298,134 @@ private class ManifestFilter {
         }
 }
 
-private fun readManifest(
+private fun readInstalledManifests(
     pm: PackageManager,
-    pkg: String,
+    appInfo: ApplicationInfo,
 ): ManifestSignals {
-    val resources = pm.getResourcesForApplication(pkg)
+    val pkg = appInfo.packageName
+    val resources = pm.getResourcesForApplication(appInfo)
+    val shortcutLabels = mutableMapOf<Int, List<String>?>()
+    return readApkManifests(appInfo.sourceDir, appInfo.splitSourceDirs) { apk ->
+        recover("reading manifest for $pkg from ${apk.name}") {
+            // A name-only AssetManager lookup can open a configuration split's stub manifest.
+            pm.parseAndroidManifest(apk) { xml ->
+                parseManifest(
+                    xml,
+                    pkg,
+                    resolveString = { id ->
+                        recover("resolving manifest string 0x${id.toString(16)} for $pkg") { resources.getString(id) }
+                    },
+                    loadShortcuts = { id ->
+                        if (id !in shortcutLabels) {
+                            shortcutLabels[id] = recover("reading shortcuts for $pkg") { readShortcuts(resources, id) }
+                        }
+                        shortcutLabels[id]
+                    },
+                )
+            }
+        }
+    }
+}
+
+internal fun readApkManifests(
+    sourceDir: String,
+    splitSourceDirs: Array<String>?,
+    read: (File) -> ManifestSignals?,
+): ManifestSignals {
+    val paths = listOf(sourceDir) + splitSourceDirs.orEmpty()
+    val manifests = paths.mapNotNull { read(File(it)) }
+    return ManifestSignals(
+        components = manifests.flatMap { it.components },
+        metadata = manifests.flatMap { it.metadata }.toSet(),
+        complete = manifests.size == paths.size && manifests.all { it.complete },
+    )
+}
+
+internal fun parseManifest(
+    xml: XmlResourceParser,
+    pkg: String,
+    resolveString: (Int) -> String?,
+    loadShortcuts: (Int) -> List<String>?,
+): ManifestSignals {
     val components = mutableListOf<ManifestComponent>()
     val metadata = mutableSetOf<String>()
-    val shortcutLabels = mutableMapOf<Int, List<String>?>()
+    var shortcutsComplete = true
+    var inApplication = false
     var component: ManifestComponent? = null
     var filter: ManifestFilter? = null
 
-    resources.assets.openXmlResourceParser("AndroidManifest.xml").use { xml ->
-        while (xml.next() != XmlPullParser.END_DOCUMENT) {
-            if (xml.eventType == XmlPullParser.END_TAG) {
-                if (xml.depth == 3) component = null
-                if (xml.depth == 4) filter = null
+    while (xml.next() != XmlPullParser.END_DOCUMENT) {
+        if (xml.eventType == XmlPullParser.END_TAG) {
+            if (xml.depth == 2) inApplication = false
+            if (xml.depth == 3) component = null
+            if (xml.depth == 4) filter = null
+        }
+        if (xml.eventType != XmlPullParser.START_TAG) continue
+        when (xml.depth) {
+            1 -> {
+                check(xml.name == "manifest") { "Expected a manifest root" }
             }
-            if (xml.eventType != XmlPullParser.START_TAG) continue
-            when (xml.depth) {
-                // <manifest> / <application> / component or application meta-data
-                3 -> {
-                    if (xml.name in componentTags) {
-                        val name = xml.android("name") ?: continue
-                        component =
-                            ManifestComponent(
-                                xml.name,
-                                resolveClassName(pkg, name),
-                                xml.android("permission"),
-                                if (xml.name ==
-                                    "activity-alias"
-                                ) {
-                                    xml.android("targetActivity")?.let { resolveClassName(pkg, it) }
-                                } else {
-                                    null
-                                },
-                            ).also(components::add)
-                    } else if (xml.name == "meta-data") {
-                        xml.android("name")?.let(metadata::add)
-                    }
+
+            2 -> {
+                inApplication = xml.name == "application"
+            }
+
+            3 -> {
+                if (!inApplication) continue
+                if (xml.name in componentTags) {
+                    val name = xml.android("name") ?: continue
+                    component =
+                        ManifestComponent(
+                            xml.name,
+                            resolveClassName(pkg, name),
+                            xml.android("permission"),
+                            if (xml.name ==
+                                "activity-alias"
+                            ) {
+                                xml.android("targetActivity")?.let { resolveClassName(pkg, it) }
+                            } else {
+                                null
+                            },
+                        ).also(components::add)
+                } else if (xml.name == "meta-data") {
+                    xml.android("name")?.let(metadata::add)
                 }
+            }
 
-                4 -> {
-                    val owner = component ?: continue
-                    when (xml.name) {
-                        "intent-filter" -> {
-                            filter = ManifestFilter().also(owner.filters::add)
-                        }
+            4 -> {
+                val owner = component ?: continue
+                when (xml.name) {
+                    "intent-filter" -> {
+                        filter = ManifestFilter().also(owner.filters::add)
+                    }
 
-                        "meta-data" -> {
-                            val name = xml.android("name") ?: continue
-                            metadata.add(name)
-                            if (name == "android.app.shortcuts" && owner.kind != "service") {
-                                val id = xml.getAttributeResourceValue(ANDROID_NS, "resource", 0)
-                                if (id != 0) {
-                                    val labels =
-                                        shortcutLabels.getOrPut(
-                                            id,
-                                        ) { recover("reading shortcuts for $pkg") { readShortcuts(resources, id) } }
-                                    owner.shortcuts.addAll(labels.orEmpty())
-                                }
+                    "meta-data" -> {
+                        val name = xml.android("name") ?: continue
+                        metadata.add(name)
+                        if (name == "android.app.shortcuts" && owner.kind != "service") {
+                            val id = xml.getAttributeResourceValue(ANDROID_NS, "resource", 0)
+                            if (id != 0) {
+                                val labels = loadShortcuts(id)
+                                if (labels == null) shortcutsComplete = false
+                                owner.shortcuts.addAll(labels.orEmpty())
                             }
                         }
                     }
                 }
+            }
 
-                5 -> {
-                    filter?.let { readFilterTag(xml, it) }
-                }
+            5 -> {
+                filter?.let { readFilterTag(xml, it, resolveString) }
             }
         }
     }
-    return ManifestSignals(components, metadata, shortcutLabels.values.none { it == null })
+    return ManifestSignals(components, metadata, shortcutsComplete)
 }
 
 private fun readFilterTag(
     xml: XmlResourceParser,
     filter: ManifestFilter,
+    resolveString: (Int) -> String?,
 ) {
     when (xml.name) {
         "action" -> {
@@ -381,14 +437,22 @@ private fun readFilterTag(
         }
 
         "data" -> {
-            xml.android("scheme")?.let(filter.schemes::add)
-            xml.android("host")?.let(filter.hosts::add)
-            xml.android("mimeType")?.let(filter.mimeTypes::add)
+            xml.androidString("scheme", resolveString)?.let(filter.schemes::add)
+            xml.androidString("host", resolveString)?.let(filter.hosts::add)
+            xml.androidString("mimeType", resolveString)?.let(filter.mimeTypes::add)
         }
     }
 }
 
 private fun XmlResourceParser.android(name: String): String? = getAttributeValue(ANDROID_NS, name)
+
+private fun XmlResourceParser.androidString(
+    name: String,
+    resolveString: (Int) -> String?,
+): String? {
+    val id = getAttributeResourceValue(ANDROID_NS, name, 0)
+    return if (id == 0) android(name) else resolveString(id)
+}
 
 private fun resolveClassName(
     pkg: String,

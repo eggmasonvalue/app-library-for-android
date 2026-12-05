@@ -192,10 +192,10 @@ internal suspend fun runFullSort(
 ): FullSortResult {
     val domains = ontology.enabledDomains()
     require(domains.isNotEmpty()) { "Enable at least one domain in the ontology." }
-    val domainCriteria = domains.associate { it.id to "${it.name}. ${criteriaText(it.what, it.notFor, it.examples)}" }
+    val domainDefinitions = domains.associate { it.id to definition(it.name, it.what, it.notFor, it.examples) }
     val stage1Requests =
         profiles.chunked(client.batchSize).map { batch ->
-            DecisionBatch(batch, "domains", domainCriteria, "domain", "fits", "domain", includeChoice = domains.size > 1)
+            companionBatch(batch, "domains", domainDefinitions, "domain", "fits", includeChoice = domains.size > 1)
         }
     val stage1 = runBatches(client, "Routing apps", stage1Requests, onProgress)
     val parentScores =
@@ -214,15 +214,15 @@ internal suspend fun runFullSort(
 
     val selected =
         profiles
-            .flatMap { app -> selectedDomains(parentScores.getValue(app.key), domainCriteria.keys).map { it to app } }
+            .flatMap { app -> selectedDomains(parentScores.getValue(app.key), domainDefinitions.keys).map { it to app } }
             .groupBy({ it.first }, { it.second })
     val stage2Requests =
         domains.flatMap { domain ->
             val leaves = domain.enabledLeaves()
             if (leaves.size < 2) return@flatMap emptyList()
-            val criteria = leaves.associate { it.id to "${it.name}. ${criteriaText(it.what, it.notFor, it.examples)}" }
+            val definitions = leaves.associate { it.id to definition(it.name, it.what, it.notFor, it.examples) }
             selected[domain.id].orEmpty().chunked(client.batchSize).map { batch ->
-                DecisionBatch(batch, "leaves", criteria, "leaf", "leaf_fits", "subcategory of ${domain.name}", domainId = domain.id)
+                companionBatch(batch, "leaves", definitions, "leaf", "leaf_fits", domain = domain)
             }
         }
     val stage2 = runBatches(client, "Choosing subcategories", stage2Requests, onProgress)
@@ -288,10 +288,10 @@ internal suspend fun runPlaceNew(
         if (categories.size == 1) {
             profiles.associate { it.key to categories.single().name }
         } else {
-            val criteria = categories.associate { it.name to (ontology.descriptionForCategoryName(it.name) ?: it.name) }
+            val definitions = categories.associate { it.name to ontology.categoryDefinition(it.name) }
             val batches =
                 profiles.chunked(client.batchSize).map { batch ->
-                    DecisionBatch(batch, "categories", criteria, "category", "fits", "category")
+                    companionBatch(batch, "categories", definitions, "category", "fits")
                 }
             runBatches(client, "Placing new apps", batches, onProgress)
                 .flatMap { (batch, result) ->
@@ -299,7 +299,7 @@ internal suspend fun runPlaceNew(
                         val fit = result.noul("a${i}_fits")
                         if (fit < CLEAR_YES) onLowFit(app.key, fit)
                         val name = result.choice("a${i}_category").choice
-                        if (name !in criteria) throw DecisionException("Decision returned an unknown category")
+                        if (name !in definitions) throw DecisionException("Decision returned an unknown category")
                         app.key to name
                     }
                 }.toMap()
@@ -345,49 +345,74 @@ private val DecisionClient.batchSize: Int
             require(it > 0) { "Decision provider must support two questions per app" }
         }
 
+private fun definition(
+    name: String,
+    what: String,
+    notFor: String,
+    examples: List<String>,
+): JSONObject =
+    JSONObject()
+        .put("name", name)
+        .put("what", what)
+        .put("not_for", notFor)
+        .put("examples", JSONArray(examples))
+
+private fun Ontology.categoryDefinition(name: String): JSONObject {
+    for (domain in domains) {
+        if (domain.name.equals(name, ignoreCase = true)) return definition(name, domain.what, domain.notFor, domain.examples)
+        val leaf = domain.leaves.find { it.name.equals(name, ignoreCase = true) }
+        if (leaf != null) return definition(name, leaf.what, leaf.notFor, leaf.examples)
+    }
+    return definition(name, name, "", emptyList())
+}
+
 private class DecisionBatch(
     val apps: List<AppProfile>,
-    val criteriaKey: String? = null,
-    val criteria: Map<String, String> = emptyMap(),
     val questions: Map<String, Question>,
     val includeChoice: Boolean = false,
     val domainId: String? = null,
+    val sharedState: JSONObject = JSONObject(),
 ) {
-    constructor(
-        apps: List<AppProfile>,
-        criteriaKey: String,
-        criteria: Map<String, String>,
-        choiceSuffix: String,
-        fitSuffix: String,
-        target: String,
-        includeChoice: Boolean = true,
-        domainId: String? = null,
-    ) : this(
-        apps,
-        criteriaKey,
-        criteria,
+    fun state(): JSONObject = sharedState.put("apps", JSONArray(apps.map(AppProfile::toPromptJson)))
+}
+
+private fun companionBatch(
+    apps: List<AppProfile>,
+    optionsKey: String,
+    definitions: Map<String, JSONObject>,
+    choiceSuffix: String,
+    fitSuffix: String,
+    includeChoice: Boolean = true,
+    domain: DomainSpec? = null,
+): DecisionBatch {
+    val state = JSONObject().put(optionsKey, JSONObject(definitions))
+    if (domain != null) {
+        state.put("domain", JSONObject().put("id", domain.id).put("name", domain.name).put("what", domain.what))
+    }
+    val criteria =
+        definitions.mapValues { (id, entry) ->
+            val pointer = if (optionsKey == "categories") "$optionsKey[${JSONObject.quote(id)}]" else "$optionsKey.$id"
+            "${entry.getString("name")} — see `$pointer`"
+        }
+    val questions =
         buildMap {
-            apps.indices.forEach { i ->
+            for (i in apps.indices) {
                 val app = "`apps[$i]`"
-                if (includeChoice) put("a${i}_$choiceSuffix", Question.Choice("Which $target best matches $app?", criteria))
+                if (includeChoice) {
+                    put("a${i}_$choiceSuffix", Question.Choice("Which $choiceSuffix in `$optionsKey` best fits $app?", criteria))
+                }
                 put(
                     "a${i}_$fitSuffix",
                     Question.Noul(
-                        "Does $app clearly belong to one of the $target options in `$criteriaKey`?",
-                        "The app's primary purpose clearly matches at least one option's coverage, without matching its exclusions.",
-                        "No option clearly covers the app's primary purpose; only incidental features match, or the evidence is insufficient.",
+                        "Does $app belong to any $choiceSuffix listed in `$optionsKey`?",
+                        "The app's primary purpose matches an option defined in `$optionsKey`, respecting its exclusions, " +
+                            "including system tools, utilities, or niche apps covered by any option.",
+                        "None of the options in `$optionsKey` covers what this app does.",
                     ),
                 )
             }
-        },
-        includeChoice,
-        domainId,
-    )
-
-    fun state(): JSONObject =
-        JSONObject().put("apps", JSONArray(apps.map(AppProfile::toPromptJson))).apply {
-            if (criteriaKey != null) put(criteriaKey, JSONObject(criteria))
         }
+    return DecisionBatch(apps, questions, includeChoice, domain?.id, state)
 }
 
 private suspend fun runBatches(

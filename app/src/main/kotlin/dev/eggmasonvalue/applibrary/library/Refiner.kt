@@ -740,14 +740,14 @@ private class RefineExecution(
                     async(Dispatchers.IO) {
                         permits.withPermit {
                             val state = JSONObject().put("apps", JSONArray(batch.map(::profileJson)))
-                            val items = batch.indices.flatMap { i -> questions(i).mapIndexed { j, question -> "$i:$j" to question } }
+                            val items = batch.indices.flatMap { i -> questions(i).mapIndexed { j, question -> "q_${i}_$j" to question } }
                             val answers =
                                 items
                                     .chunked(provider.maxQuestionsPerRequest)
                                     .flatMap { request ->
                                         provider.decide(state, request.toMap()).answers.entries
                                     }.associate { it.toPair() }
-                            batch.mapIndexed { i, key -> key to List(questionsPerApp) { j -> answers.getValue("$i:$j") } }
+                            batch.mapIndexed { i, key -> key to List(questionsPerApp) { j -> answers.getValue("q_${i}_$j") } }
                         }
                     }
                 }.awaitAll()
