@@ -20,6 +20,7 @@ Kotlin paths are relative to `app/src/main/kotlin/dev/eggmasonvalue/applibrary/`
 | `widget/` | Remote Compose drawing, category selection, per-widget look and grid layout |
 | `ui/MainActivity.kt`, `ui/ConfigureActivity.kt`, `ui/FolderActivity.kt` | Library and sort controls, widget setup and folder panel |
 | `context/`, `.pi/todos/` | Durable project docs and live work, respectively |
+| `docs/screenshots/` | README gallery assets |
 
 ## Data flow
 

@@ -1,6 +1,6 @@
 # Agents
 
-App Library for Android: automatic, LLM-categorised app folders as native home-screen widgets on a Pixel 10. Only document what can't be quickly recovered from the code.
+App Library for Android: automatic, LLM-categorised app folders as native home-screen widgets on Android 17, tested on Pixel 10. Only document what can't be quickly recovered from the code.
 
 ## Guardrails
 

@@ -10,13 +10,13 @@ Tradeoff: what we gave up / what we rejected and why
 Status: active | superseded by <date/title>
 ```
 
-## 2026-11-28 — Personal software for one device: Pixel 10 on Android 17
+## 2026-11-28 — Personal software targeting Android 17 (tested on Pixel 10)
 
-Context: The owner builds this for their own Pixel 10 (Android 17, API 37, Gemini Nano v4 `nano-v4-full` observed in the AICore service dump, account enrolled in the AICore Developer Preview). It will be open-sourced under MIT, with no expectation of other users.
+Context: The owner developed and tested App Library on a Pixel 10 and wants to share it with friends. Pixel 10 is the verified device, not a hardware requirement.
 
-Decision: Optimise for that device only (`minSdk` 37). Developer Preview–only APIs, special-access permissions (e.g. Usage access) and sideloading are acceptable. There's no Play Store distribution.
+Decision: Target Android 17 (`minSdk` 37) and distribute by sideloading. Widgets require a launcher that supports Remote Compose DrawInstructions v7+. Friends with ML Kit GenAI Prompt API support can use on-device text parsing; Create my category can pass the request directly to the cloud decision model without it.
 
-Tradeoff: We give up portability to devices without Gemini Nano 4, the Developer Preview or Pixel Launcher. No fallback paths are built for them unless the owner asks.
+Tradeoff: No Play Store distribution or legacy-SDK support. Refine with text requires Prompt API support, and exact home-grid alignment for the bare widget looks is calibrated to Pixel Launcher.
 
 Status: active
 
