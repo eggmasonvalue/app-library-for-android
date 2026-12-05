@@ -14,7 +14,7 @@ Source lives under `app/src/main/kotlin/dev/eggmasonvalue/applibrary/`.
 | `app/…/library/` | `Library` model persisted as `files/library.json`; `Sorter` runs Gemini Nano (full sort, placing new apps) |
 | `app/…/widget/` | Remote Compose widgets: providers and receivers (`Widgets.kt`), per-widget setup (`WidgetSpecs`), what a widget shows (`Section`), home-grid table (`Grid.kt`), card grid (`CardLayout.kt`), drawing (`Tiles.kt`) |
 | `app/…/ui/` | Activities: `MainActivity` (sort, library, add to Home), `ConfigureActivity` (widget category and look), `FolderActivity` (frosted panel); theme and OS fonts (`Theme.kt`) |
-| `context/` | Agent-maintained docs: this map, decisions, conventions |
+| `context/` | Agent-maintained docs: this map, decisions, conventions, and the approved v2 classification plan (`V2_PLAN.md`) |
 | `.pi/todos/` | Live working context (open questions, device checks) |
 
 ## Data flow

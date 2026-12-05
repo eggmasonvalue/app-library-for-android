@@ -33,7 +33,7 @@ Context: iOS App Library has many features, but Pixel Launcher on Android 17 alr
 
 Decision: Build only this narrow set:
 
-1. **Automatic categories.** An on-device LLM decides which category each app belongs to, using what the app is for, and names categories in plain words.
+1. **Automatic categories.** A model decides which category each app belongs to, using what the app is for, and groups them into plain-word categories (v1 used on-device Gemini Nano; v2 moves to a cloud decision model + editable ontology — see 2026-12-05).
 2. **Usage-adaptive tiles.** Each category's tile shows its currently most-used apps and reorders as usage changes (iOS behaviour, <https://support.apple.com/en-us/108324>).
 3. **Category tiles as native-looking widgets.**
 4. **"Create my category".** Freeform text in, a category folder out, analogous to Pixel's "Create personalized widgets" (`com.google.android.apps.yourwidget`).
@@ -108,7 +108,7 @@ Decision: Phase 1 proposes the category list from app labels. Phase 2 places app
 
 Tradeoff: The first run takes minutes. We rejected single-call categorisation because of quality, and running without thinking because of misplacements.
 
-Status: active
+Status: superseded by 2026-12-05 — Categorisation pipeline: cloud decision model, editable ontology and rich manifest signals
 
 ## 2026-11-28 — Model changes are previewed and confirmed
 
@@ -124,11 +124,11 @@ Status: active
 
 ## 2026-11-28 — LLM decides membership; usage decides order
 
-Context: The ML Kit GenAI Prompt API runs only while our app is the top foreground app, and each app has an inference quota (<https://developers.google.com/ml-kit/genai>). Within-tile reordering must follow usage continuously.
+Context: Model-based categorisation is relatively slow or network-bound and shouldn't run on every launcher redraw, while within-tile reordering must follow usage continuously. (Originally motivated by the ML Kit GenAI Prompt API running only in the foreground with per-app quota, <https://developers.google.com/ml-kit/genai>.)
 
-Decision: Gemini Nano (via the ML Kit Prompt API) runs only in the foreground. It decides category membership and category names, and its decisions are persisted. Each app belongs to exactly one automatic category; it may also appear in Recently Added and in categories the owner creates. Tile order is computed deterministically from UsageStatsManager over the last 14 days whenever a widget renders, falling back to A–Z without Usage access. Widgets only render persisted state plus usage data and never call the model.
+Decision: The model decides category membership and category names (see 2026-12-05 for the v2 decision-model pipeline), and its decisions are persisted. Each app belongs to exactly one automatic category; it may also appear in Recently Added and in categories the owner creates. Tile order is computed deterministically from UsageStatsManager over the last 14 days whenever a widget renders, falling back to A–Z without Usage access. Widgets only render persisted state plus usage data and never call the model.
 
-Tradeoff: Newly installed apps aren't categorised by the model until the app is next opened. Usage access must be granted in Settings (<https://developer.android.com/reference/android/app/usage/UsageStatsManager>). We rejected model-driven ordering because it's foreground-only, costs quota and isn't needed for usage ranking.
+Tradeoff: Usage access must be granted in Settings (<https://developer.android.com/reference/android/app/usage/UsageStatsManager>). We rejected model-driven ordering because it adds latency/quota cost and isn't needed for usage ranking.
 
 Status: active
 
@@ -193,5 +193,30 @@ Decision: Widgets redraw:
 Opening the app also forgets uninstalled apps and places new ones into existing categories with Gemini Nano (device: one app in about 14 s).
 
 Tradeoff: A new install shows in Recently Added only at the next tick or app open, and gets a category only when the app is next opened. We rejected a foreground service or a long-lived `LauncherApps.Callback`, which keep a process alive for little gain. The 30-minute tick isn't verified on the device yet.
+
+Status: active
+
+## 2026-12-05 — Categorisation pipeline: cloud decision model, editable ontology and rich manifest signals
+
+Context: A read-only audit of the owner's Pixel 10 (214 unique launcher packages, 215 launcher activities) showed why v1 Gemini Nano categorisation failed:
+
+- Phase 1 sent only `app.label` and Phase 2 added only `packageName`, with no category definitions; `System and Tools` became a 64/216 (29.6%) catch-all and cryptic/regional/sideloaded apps were badly misplaced (`com.naviapp`, `com.vayana.app`, `com.cafesarris.nocta`, `com.ken.core`, `in.zeta.android`, `com.application.zomato.district`, `com.google.android.apps.docs.editors.docs`, `in.juspay.nammayatri`, `com.matiks.app`, `se.quartr.android`).
+- Full sorts took ~207 s foreground-only (~14 s per new install).
+- On-device manifest audit of all 214 APKs measured strong signal coverage without any network scraping: non-boilerplate activity/service `componentHints` (99.1%), `intentCapabilities` (81.8%, e.g. `ACTION_VIEW:upi`, `MediaBrowserService`, `VpnService`, `HostApduService`), filtered `semanticPermissions` (74.8%), App Link & WebAPK domains (66.4% overall and 100% of all 21 Chrome WebAPKs), static `android.app.shortcuts` XML (33.2%), and non-generic `ApplicationInfo.category` (17.8%). `descriptionRes` (0.5%) and Android 17 `AppFunctions` (3.3%, system-gated `EXECUTE_APP_FUNCTIONS`, <https://developer.android.com/ai/appfunctions>) were too sparse.
+- System One decision models — Gemini Decision 1 (<https://blog.google/innovation-and-ai/technology/developers-tools/gemini-decisions-api/>, <https://aistudio.google.com/docs/rate-limits>) and Cloudflare Clef (<https://developers.cloudflare.com/workers-ai/models/clef/>, <https://developers.cloudflare.com/workers-ai/platform/pricing/>) — evaluate parallel typed questions (`noul`, `choice`, `score`) in a single pass with zero output tokens and calibrated probabilities, both with generous free tiers.
+
+Decision: Replace Gemini Nano v4 in the categorisation pipeline with a pure System One decision-model architecture (see `context/V2_PLAN.md`):
+
+- **Rich on-device signals:** Extract `AppProfile` + deterministic `OsFacts` from `PackageManager`, binary `AndroidManifest.xml`, WebAPK meta-data and static `shortcuts.xml` (never dynamic/personal shortcuts), cached on disk per package version. Requires `INTERNET` and `QUERY_ALL_PACKAGES`.
+- **Thin dual-provider client:** Support both **Gemini Decision 1** (`gemini-decision-1`) and **Cloudflare Clef** (`clef` 27B / `clef-flash` 9B) behind one `DecisionClient` interface with bounded concurrency and HTTP 429/5xx retry.
+- **In-app API key storage:** Store provider selection and API keys in app-private storage (`allowBackup="false"`), configured in-app with a live connection test.
+- **Editable 2-level ontology + stacked questions + Kotlin synthesis:** Ship a default 2-level ontology (`files/ontology.json`) with contrastive `what`/`notFor`/`examples` rules that the owner can edit in-app before seeding or refreshing. Run a 2-stage stacked fan-out (Stage 1 parent domains + companion `noul`; Stage 2 leaf specialisation grouped by parent with confidence routing), then let deterministic Kotlin code (`Synthesizer`) apply soft OS-fact guardrails and dynamically split dense parents or collapse sparse leaves into balanced folders, persisting a per-app `SortTrace`.
+
+Tradeoff: Categorisation now requires internet access, a user-supplied API key, and `QUERY_ALL_PACKAGES`, and folder names come from the editable ontology rather than unconstrained LLM generation. We rejected:
+
+- **Multimodal icon rescue:** The owner audited their app drawer and found very few icons convey what the product does.
+- **Hybrid Nano v4 taxonomy + decision-model placement:** Keeps Nano's foreground bottleneck and produces overlapping, uncalibrated category boundaries.
+- **Play Store HTML scraping:** Unofficial, brittle, and unnecessary given on-device manifest signals plus cloud model world knowledge.
+- **Build-time hardcoded API keys (`local.properties`):** The owner prefers editing keys and switching providers in-app.
 
 Status: active
