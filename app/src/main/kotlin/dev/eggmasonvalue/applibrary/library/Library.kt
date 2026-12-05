@@ -14,14 +14,27 @@ data class Category(
     val apps: Set<String>,
 )
 
+/** A user-created folder whose membership can overlap other folders. */
+data class UserCategory(
+    val name: String,
+    val apps: Set<String>,
+    val query: String? = null,
+) {
+    internal fun asCategory(): Category = Category(name, apps)
+}
+
 /** The persisted categorisation. Order of [categories] is the model's. */
 data class Library(
     val categories: List<Category>,
     val sortedAt: Long,
+    val userCategories: List<UserCategory> = emptyList(),
 ) {
     val placed: Set<String> by lazy { categories.flatMapTo(HashSet()) { it.apps } }
+    val allCategories: List<Category> by lazy { categories + userCategories.map { it.asCategory() } }
 
-    operator fun get(name: String): Category? = categories.find { it.name == name }
+    operator fun get(name: String): Category? = allCategories.find { it.name == name }
+
+    fun hasCategoryNameIgnoreCase(name: String): Boolean = allCategories.any { it.name.equals(name, ignoreCase = true) }
 
     /** Adds each app key to its category; categories that end up empty are dropped. */
     fun plus(placement: Map<String, String>): Library =
@@ -32,17 +45,25 @@ data class Library(
                     .filter { it.apps.isNotEmpty() },
         )
 
-    /** Drops apps that are no longer installed; categories that end up empty go too. */
+    /** Drops uninstalled apps and empty folders, except user folders with a saved query. */
     fun retain(keys: Set<String>): Library =
-        copy(categories = categories.map { it.copy(apps = it.apps intersect keys) }.filter { it.apps.isNotEmpty() })
+        copy(
+            categories = categories.map { it.copy(apps = it.apps intersect keys) }.filter { it.apps.isNotEmpty() },
+            userCategories =
+                userCategories
+                    .map { it.copy(apps = it.apps intersect keys) }
+                    .filter { it.apps.isNotEmpty() || it.query != null },
+        )
 
     fun toJson(): String =
         JSONObject()
             .put("sortedAt", sortedAt)
-            .put(
-                "categories",
-                JSONArray(categories.map { JSONObject().put("name", it.name).put("apps", JSONArray(it.apps.sorted())) }),
-            ).toString(2)
+            .put("categories", JSONArray(categories.map { categoryJson(it.name, it.apps) }))
+            .apply {
+                if (userCategories.isNotEmpty()) {
+                    put("userCategories", JSONArray(userCategories.map { categoryJson(it.name, it.apps).put("query", it.query) }))
+                }
+            }.toString(2)
 
     companion object {
         fun of(
@@ -53,15 +74,31 @@ data class Library(
         fun fromJson(json: String): Library {
             val o = JSONObject(json)
             val cs = o.getJSONArray("categories")
+            val user = o.optJSONArray("userCategories")
             return Library(
-                (0 until cs.length()).map { i ->
-                    val c = cs.getJSONObject(i)
-                    val apps = c.getJSONArray("apps")
-                    Category(c.getString("name"), (0 until apps.length()).mapTo(LinkedHashSet()) { apps.getString(it) })
-                },
-                o.getLong("sortedAt"),
+                categories = (0 until cs.length()).map { cs.getJSONObject(it).let { c -> Category(c.getString("name"), c.readApps()) } },
+                sortedAt = o.getLong("sortedAt"),
+                userCategories =
+                    if (user == null) {
+                        emptyList()
+                    } else {
+                        (0 until user.length()).map { i ->
+                            val c = user.getJSONObject(i)
+                            UserCategory(c.getString("name"), c.readApps(), if (c.isNull("query")) null else c.getString("query"))
+                        }
+                    },
             )
         }
+
+        private fun JSONObject.readApps(): Set<String> {
+            val apps = getJSONArray("apps")
+            return (0 until apps.length()).mapTo(LinkedHashSet()) { apps.getString(it) }
+        }
+
+        private fun categoryJson(
+            name: String,
+            apps: Set<String>,
+        ): JSONObject = JSONObject().put("name", name).put("apps", JSONArray(apps.sorted()))
     }
 }
 

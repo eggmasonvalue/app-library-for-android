@@ -12,30 +12,39 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FlexibleBottomAppBar
+import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.eggmasonvalue.applibrary.appLibrary
 import dev.eggmasonvalue.applibrary.widget.Look
@@ -77,46 +86,91 @@ private fun Configure(
         .collectAsState()
     var look by remember { mutableStateOf(current?.look ?: if (recent) Look.CARD else Look.ICONS) }
     var category by remember { mutableStateOf(current?.category?.takeIf { library?.get(it) != null }) }
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
-        topBar = { TopAppBar(title = { Text(if (recent) "Recently added" else "Category widget") }) },
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            LargeFlexibleTopAppBar(
+                title = { Text(if (recent) "Recently added" else "Category widget") },
+                scrollBehavior = scroll,
+            )
+        },
         bottomBar = {
-            Button(
-                onClick = { onDone(WidgetSpec(look, if (recent) null else category)) },
-                enabled = recent || category != null,
-                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),
-            ) { Text("Done") }
+            FlexibleBottomAppBar(windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)) {
+                Button(
+                    onClick = { onDone(WidgetSpec(look, if (recent) null else category)) },
+                    enabled = recent || category != null,
+                    modifier = Modifier.fillMaxWidth(),
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text("Done") }
+            }
         },
     ) { padding ->
-        LazyColumn(contentPadding = PaddingValues(16.dp, padding.calculateTopPadding(), 16.dp, padding.calculateBottomPadding())) {
+        LazyColumn(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .consumeWindowInsets(padding)
+                    .selectableGroup(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+        ) {
             item { Heading("Look") }
             item { LookPicker(look, { look = it }, Modifier.fillMaxWidth()) }
             if (!recent) {
-                item { Heading("Category") }
                 val categories = library?.categories.orEmpty()
-                if (categories.isEmpty()) {
+                val userCategories = library?.userCategories.orEmpty()
+                item { Heading("Categories") }
+                if (categories.isEmpty() && userCategories.isEmpty()) {
                     item { Text("Open App Library and sort your apps first.", style = MaterialTheme.typography.bodyLarge) }
                 }
-                items(categories, key = { it.name }) { c ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .selectable(c.name == category, role = Role.RadioButton) { category = c.name }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                itemsIndexed(categories, key = { _, folder -> "automatic:${folder.name}" }) { index, folder ->
+                    CategoryOption(
+                        folder.name,
+                        folder.apps.size,
+                        category == folder.name,
+                        ListItemDefaults.segmentedShapes(index, categories.size),
                     ) {
-                        RadioButton(selected = c.name == category, onClick = null)
-                        Text(c.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                        Text(
-                            "${c.apps.size}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        category = folder.name
+                    }
+                }
+                if (userCategories.isNotEmpty()) {
+                    item { Heading("Your folders") }
+                    itemsIndexed(userCategories, key = { _, folder -> "user:${folder.name}" }) { index, folder ->
+                        CategoryOption(
+                            folder.name,
+                            folder.apps.size,
+                            category == folder.name,
+                            ListItemDefaults.segmentedShapes(index, userCategories.size),
+                        ) {
+                            category = folder.name
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun CategoryOption(
+    name: String,
+    size: Int,
+    selected: Boolean,
+    shapes: ListItemShapes,
+    onSelect: () -> Unit,
+) {
+    SegmentedListItem(
+        selected = selected,
+        onClick = onSelect,
+        shapes = shapes,
+        modifier = Modifier.fillMaxWidth(),
+        leadingContent = { RadioButton(selected = selected, onClick = null) },
+        trailingContent = { Text(appCount(size)) },
+        colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) { Text(name) }
 }
 
 @Composable

@@ -10,13 +10,13 @@ Tradeoff: what we gave up / what we rejected and why
 Status: active | superseded by <date/title>
 ```
 
-## 2026-11-28 — Personal software for one device: Pixel 10 on Android 17
+## 2026-11-28 — Personal software targeting Android 17 (tested on Pixel 10)
 
-Context: The owner builds this for their own Pixel 10 (Android 17, API 37, Gemini Nano v4 `nano-v4-full` observed in the AICore service dump, account enrolled in the AICore Developer Preview). It will be open-sourced under MIT, with no expectation of other users.
+Context: The owner developed and tested App Library on a Pixel 10 and wants to share it with friends. Pixel 10 is the verified device, not a hardware requirement.
 
-Decision: Optimise for that device only (`minSdk` 37). Developer Preview–only APIs, special-access permissions (e.g. Usage access) and sideloading are acceptable. There's no Play Store distribution.
+Decision: Target Android 17 (`minSdk` 37) and distribute by sideloading. Widgets require a launcher that supports Remote Compose DrawInstructions v7+. Friends with ML Kit GenAI Prompt API support can use on-device text parsing; Create my category can pass the request directly to the cloud decision model without it.
 
-Tradeoff: We give up portability to devices without Gemini Nano 4, the Developer Preview or Pixel Launcher. No fallback paths are built for them unless the owner asks.
+Tradeoff: No Play Store distribution or legacy-SDK support. Refine with text requires Prompt API support, and exact home-grid alignment for the bare widget looks is calibrated to Pixel Launcher.
 
 Status: active
 
@@ -126,7 +126,7 @@ Status: active
 
 Context: Model-based categorisation is relatively slow or network-bound and shouldn't run on every launcher redraw, while within-tile reordering must follow usage continuously. (Originally motivated by the ML Kit GenAI Prompt API running only in the foreground with per-app quota, <https://developers.google.com/ml-kit/genai>.)
 
-Decision: The model decides category membership and category names (see 2026-12-05 for the v2 decision-model pipeline), and its decisions are persisted. Each app belongs to exactly one automatic category; it may also appear in Recently Added and in categories the owner creates. Tile order is computed deterministically from UsageStatsManager over the last 14 days whenever a widget renders, falling back to A–Z without Usage access. Widgets only render persisted state plus usage data and never call the model.
+Decision: The model decides category membership and category names (see 2026-12-05 for the v2 decision-model pipeline), and its decisions are persisted. Each app belongs to exactly one automatic category; it may also appear in Recently Added and in categories the owner creates. Keep overlapping user folders separate in the library file. Retain an empty user folder if it has a saved query so uninstalling the last matching app does not erase the owner’s search. Tile order is computed deterministically from UsageStatsManager over the last 14 days whenever a widget renders, falling back to A–Z without Usage access. Widgets only render persisted state plus usage data and never call the model.
 
 Tradeoff: Usage access must be granted in Settings (<https://developer.android.com/reference/android/app/usage/UsageStatsManager>). We rejected model-driven ordering because it adds latency/quota cost and isn't needed for usage ranking.
 
@@ -190,9 +190,9 @@ Decision: Widgets redraw:
 - whenever the library changes;
 - whenever `MainActivity` resumes.
 
-Opening the app also forgets uninstalled apps and places new ones into existing categories with Gemini Nano (device: one app in about 14 s).
+Opening the app also forgets uninstalled apps and triggers incremental placement (see 2026-12-05 for the current pipeline).
 
-Tradeoff: A new install shows in Recently Added only at the next tick or app open, and gets a category only when the app is next opened. We rejected a foreground service or a long-lived `LauncherApps.Callback`, which keep a process alive for little gain. The 30-minute tick isn't verified on the device yet.
+Tradeoff: A new install shows in Recently Added only at the next tick or app open, and gets a category only when the app is next opened. We rejected keeping a process alive to detect installs via a long-lived `LauncherApps.Callback`. The v2 service runs only for a user-started full sort. The 30-minute tick isn't verified on the device yet.
 
 Status: active
 
@@ -207,11 +207,13 @@ Context: A read-only audit of the owner's Pixel 10 (214 unique launcher packages
 
 Decision: Replace Gemini Nano v4 in the categorisation pipeline with a pure System One decision-model architecture (see `context/V2_PLAN.md`):
 
-- **Rich on-device signals:** Extract `AppProfile` + deterministic `OsFacts` from `PackageManager`, binary `AndroidManifest.xml`, WebAPK meta-data and static `shortcuts.xml` (never dynamic/personal shortcuts), cached on disk per package version. Requires `INTERNET` and `QUERY_ALL_PACKAGES`.
+- **Rich on-device signals:** Extract `AppProfile` + deterministic `OsFacts` from `PackageManager`, binary `AndroidManifest.xml`, WebAPK meta-data and static `shortcuts.xml` (never dynamic/personal shortcuts), cached on disk per package version. Use `PackageManager.parseAndroidManifest` over the base and installed split APKs: on the Pixel 10, cookie-0 `openXmlResourceParser("AndroidManifest.xml")` searched splits in reverse order and read Play Store density split stubs, missing intents, domains and shortcuts. The pipeline requires `INTERNET` and `QUERY_ALL_PACKAGES`.
 - **Thin dual-provider client:** Support both **Gemini Decision 1** (`gemini-decision-1`) and **Cloudflare Clef** (`clef` 27B / `clef-flash` 9B) behind one `DecisionClient` interface with bounded concurrency and HTTP 429/5xx retry.
-- **In-app API key storage:** Store provider selection and API keys in app-private storage (`allowBackup="false"`), configured in-app with a live connection test.
-- **Editable 2-level ontology + stacked questions + Kotlin synthesis:** Ship a default 2-level ontology (`files/ontology.json`) with contrastive `what`/`notFor`/`examples` rules that the owner can edit in-app before seeding or refreshing. Run a 2-stage stacked fan-out (Stage 1 parent domains + companion `noul`; Stage 2 leaf specialisation grouped by parent with confidence routing), then let deterministic Kotlin code (`Synthesizer`) apply soft OS-fact guardrails and dynamically split dense parents or collapse sparse leaves into balanced folders, persisting a per-app `SortTrace`.
+- **In-app API key storage:** Store provider selection and wrapped API keys in `files/settings.json` (`allowBackup="false"`), configured in-app with a live connection test. Wrap keys with Android Keystore AES-256-GCM instead of deprecated `EncryptedSharedPreferences`, with no extra dependency.
+- **Background full sorting:** Run user-started full sorts in `SortService` (`foregroundServiceType="dataSync"`). The UI stays responsive and rate-limit pacing and retries can continue after the user leaves the app.
+- **Editable 2-level ontology + stacked questions + Kotlin synthesis:** Ship a default 2-level ontology (`files/ontology.json`) with contrastive `what`/`notFor`/`examples` rules that the owner can edit in-app before seeding or refreshing. Run a 2-stage stacked fan-out (Stage 1 parent domains + companion `noul`; Stage 2 leaf specialisation grouped by parent with confidence routing), then let deterministic Kotlin code (`Synthesizer`) apply soft OS-fact guardrails and dynamically split dense parents or collapse sparse leaves into balanced folders, persisting a per-app `SortTrace`. Put the full contrastive definitions once in shared `state` so both `Choice` and the isolated Companion `Noul` see them. A `fits` score below `0.30` flags `outOfOntology` and routes to fallback. For a split parent, retain leaves at or above `minFolderSize` and pool smaller leftovers into the parent umbrella; never force a leaf into an unrelated sibling with affinity below `0.25`.
 - **Hybrid Refine with text & Create my category:** Keep `com.google.mlkit:genai-prompt` (Gemini Nano v4) strictly as a ~1 s on-device intent parser (`enableThinking = false`, structured output over only the user sentence + ~12 current category names) that emits typed `RefineOp`s. Deterministic Kotlin executes structural edits (`rename`, `merge`, exact `move` by label/package/domain) with zero cloud tokens; `DecisionClient` executes semantic selection (`score` + `noul` fan-out across cached `AppProfile`s) and category splitting/redistribution, followed by Preview & Confirm.
+- **User category lifecycle:** Keep `userCategories` with an optional `query` in `library.json`. Full sorts preserve them while pruning uninstalled apps. `placeNew()` evaluates new apps against saved queries when present. User categories can be pinned as native widgets alongside automatic ones without changing automatic membership.
 
 Tradeoff: Categorisation now requires internet access, a user-supplied API key, and `QUERY_ALL_PACKAGES`, and folder names come from the editable ontology rather than unconstrained LLM generation. Keeping Nano only for interactive single-sentence Refine/Create parsing avoids adding a separate generative cloud endpoint while staying free and fast (~1 s, foreground-only is fine inside `MainActivity`). We rejected:
 

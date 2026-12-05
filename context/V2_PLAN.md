@@ -93,6 +93,7 @@ data class AppProfile(
     val componentHints: List<String>,    // Non-boilerplate activity/service short names (max 10)
     val installSource: String,           // "play" | "system" | "webapk" | "sideload"
     val isWebApk: Boolean,
+    val isMultiLauncher: Boolean,
     val osFacts: OsFacts,
 )
 
@@ -178,7 +179,7 @@ interface DecisionClient {
 - **Auth:** Header `x-goog-api-key: <geminiApiKey>`
 - **Model:** `gemini-decision-1`
 - **Limits:** `maxQuestionsPerRequest = 1000`, `maxOptionsPerChoice = 255`, 262,144-token context. Free tier: 200 RPM, 50,000 TPM, 10,000 RPD per Google Cloud project ([rate limits](https://aistudio.google.com/docs/rate-limits)).
-- **Request payload:** `model`, `input` (text JSON serialization of `state`), `questions` map with `type` (`"noul"`, `"choice"`, `"score"`), `instructions`, and `criteria`.
+- **Request payload:** `model`, `input` (text JSON serialization of `state`), `questions` map with `type` (`"noul"`, `"choice"`, `"score"`), `instructions`, and `criteria`. Encode each choice option as a description string per the [REST reference](https://ai.google.dev/api/decisions/create-decision). The Wave 0 mixed request returned HTTP 400 (`invalid_request`, `Invalid input at 'questions.structured_choice'.`) when one choice used object-valued descriptions (`what`, `not_for`, `examples`). A clean success response still needs live verification; raw object input was not tested.
 - **Quota & retries:** Because free tier is 50K TPM, handle HTTP 429 (`RESOURCE_EXHAUSTED`) and 5xx with exponential backoff (respecting `Retry-After` if present, up to 3 retries) and expose a clear progress message (*"Waiting for rate limit…"*). Recommend creating a dedicated AI Studio project for App Library so its quota is isolated from any other Gemini Decisions workload.
 
 #### Provider 2: `CloudflareClefClient`
@@ -350,7 +351,7 @@ data class BucketSpec(val name: String, val criteria: String)
 #### Step 3 — Preview & Confirm
 
 - Compute a `LibraryDiff` (added/removed/renamed categories + moved apps with confidence scores for semantic matches) and present the fixed **Preview & Confirm** screen before calling `store.save(...)` (per [`DECISIONS.md`](./DECISIONS.md)).
-- Note: for overlapping user-created categories (`Create my category`), extend `Library` with an optional `userCategories: List<Category>` field (default empty in JSON) so automatic categories remain mutually exclusive while user-created folders can overlap (per [`DECISIONS.md`](./DECISIONS.md) & [`b526ea6a.md`](../.pi/todos/b526ea6a.md)).
+- Overlapping user-created folders are stored separately in the optional `userCategories` JSON array (`name`, `apps`, optional `query`), leaving automatic membership mutually exclusive.
 
 ---
 
@@ -407,5 +408,5 @@ Work on a feature branch (e.g. `v2-decision-sorter`), keep commits scoped, and v
    - Test full sort + ontology edit + re-sort + `placeNew()` on the Pixel 10 over adb, verifying all 10 known v1 misclassifications (`com.naviapp`, `com.vayana.app`, `com.cafesarris.nocta`, `com.ken.core`, `in.zeta.android`, `com.application.zomato.district`, `com.google.android.apps.docs.editors.docs`, `in.juspay.nammayatri`, `com.matiks.app`, `se.quartr.android`) and Chrome WebAPKs land accurately, with no 64-app catch-all bucket.
    - Update [`context/MAP.md`](./MAP.md) and [`README.md`](../README.md) once implemented.
 6. **M6 — Hybrid Refine with Text & Create My Category (follow-up or same branch)**
-   - Implement `library/Refiner.kt` (Gemini Nano v4 intent parser + Kotlin deterministic executor + `DecisionClient` semantic `SelectByCriteria` / `SplitCategory` / `DeleteCategory`) + `Library.userCategories` + Preview & Confirm sheet.
+   - Implement `library/Refiner.kt` (Gemini Nano v4 intent parser + Kotlin deterministic executor + `DecisionClient` semantic `SelectByCriteria` / `SplitCategory` / `DeleteCategory`) using `Library.userCategories` + Preview & Confirm sheet.
    - Verify exact edits (*"Move Navi to Banking"*, *"Rename …"*) run in ~1 s with 0 cloud calls and semantic edits (*"Move all UPI apps…"*, *"Create my category"*) preview accurately in ~2–3 s.

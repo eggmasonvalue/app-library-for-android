@@ -2,7 +2,8 @@
   "config": {
     "default": true,
     "MD013": false,
-    "MD024": { "siblings_only": true }
+    "MD024": { "siblings_only": true },
+    "MD033": { "allowed_elements": ["p", "img", "details", "summary"] }
   },
   "globs": ["**/*.md"],
   "ignores": ["**/build/**", ".gradle/**", ".pi/**", "node_modules/**"]

@@ -38,4 +38,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.mlkit.genai.prompt)
     implementation(libs.remote.creation.compose)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.json)
 }

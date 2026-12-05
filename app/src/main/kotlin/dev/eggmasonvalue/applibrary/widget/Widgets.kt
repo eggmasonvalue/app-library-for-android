@@ -160,7 +160,7 @@ object Widgets {
                 val name = spec.category ?: return@forEach
                 if (new[name] != null) return@forEach
                 val before = old[name]?.apps ?: return@forEach
-                new.categories
+                new.allCategories
                     .maxByOrNull { (it.apps intersect before).size }
                     ?.takeIf { (it.apps intersect before).isNotEmpty() }
                     ?.let { WidgetSpecs.put(context, id, spec.copy(category = it.name)) }
