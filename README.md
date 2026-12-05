@@ -2,21 +2,26 @@
 
 App Library sorts your apps into folders you can pin as home-screen widgets. It's personal software built to share with friends on **Android 17 (API 37)**. It was developed and tested on a Pixel 10, but it's not Pixel-exclusive. Other phones and launchers haven't been verified.
 
-## Screenshots
+<p align="center">
+  <img src="docs/screenshots/widgets.png" alt="Bare icon folders and a translucent card widget on the home screen" width="270" />
+  &nbsp;&nbsp;&nbsp;
+  <img src="docs/screenshots/folder.png" alt="Frosted Food &amp; Groceries folder panel opened from a home-screen widget" width="270" />
+</p>
 
-### On the home screen
+<details>
+<summary>More screenshots — Library, Refine, Ontology, and Sort trace</summary>
 
-| Widgets | Folder panel |
-| --- | --- |
-| ![Bare icon folders and a translucent card widget on the home screen](docs/screenshots/widgets.png) | ![Frosted Food & Groceries folder panel opened from a home-screen widget](docs/screenshots/folder.png) |
-| Bare Icons widgets alongside a translucent Card widget | Frosted folder panel opened from a widget's folder tile |
+<p align="center">
+  <img src="docs/screenshots/library.png" alt="App Library folders" width="190" />
+  &nbsp;
+  <img src="docs/screenshots/refine.png" alt="On-device Refine preview moving MedPlus to Health &amp; Fitness" width="190" />
+  &nbsp;
+  <img src="docs/screenshots/ontology.png" alt="Editable category ontology" width="190" />
+  &nbsp;
+  <img src="docs/screenshots/trace.png" alt="Folder contents with placement scores and guardrails" width="190" />
+</p>
 
-### In the app
-
-| Library | Refine preview | Ontology | Sort evidence | Settings |
-| --- | --- | --- | --- | --- |
-| ![Library with automatic folders](docs/screenshots/library.png) | ![Preview of moving MedPlus](docs/screenshots/refine.png) | ![Editable category rules](docs/screenshots/ontology.png) | ![Folder contents with placement badges](docs/screenshots/trace.png) | ![Provider settings with a masked key](docs/screenshots/settings.png) |
-| Browse and pin folders | Move MedPlus on-device, 0 cloud tokens | Edit category rules | See scores and guardrails | Choose a provider |
+</details>
 
 ## What you need
 
