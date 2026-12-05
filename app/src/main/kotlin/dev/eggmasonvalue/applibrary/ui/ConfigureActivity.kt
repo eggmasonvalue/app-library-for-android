@@ -91,31 +91,44 @@ private fun Configure(
             item { Heading("Look") }
             item { LookPicker(look, { look = it }, Modifier.fillMaxWidth()) }
             if (!recent) {
-                item { Heading("Category") }
                 val categories = library?.categories.orEmpty()
-                if (categories.isEmpty()) {
+                val userCategories = library?.userCategories.orEmpty()
+                item { Heading("Categories") }
+                if (categories.isEmpty() && userCategories.isEmpty()) {
                     item { Text("Open App Library and sort your apps first.", style = MaterialTheme.typography.bodyLarge) }
                 }
-                items(categories, key = { it.name }) { c ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .selectable(c.name == category, role = Role.RadioButton) { category = c.name }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        RadioButton(selected = c.name == category, onClick = null)
-                        Text(c.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                        Text(
-                            "${c.apps.size}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                items(categories, key = { "automatic:${it.name}" }) { c ->
+                    CategoryOption(c.name, c.apps.size, category == c.name) { category = c.name }
+                }
+                if (userCategories.isNotEmpty()) {
+                    item { Heading("Your folders") }
+                    items(userCategories, key = { "user:${it.name}" }) { c ->
+                        CategoryOption(c.name, c.apps.size, category == c.name) { category = c.name }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CategoryOption(
+    name: String,
+    size: Int,
+    selected: Boolean,
+    onSelect: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .selectable(selected, role = Role.RadioButton, onClick = onSelect)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Text("$size", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

@@ -54,6 +54,11 @@
             android:taskAffinity=""
             android:theme="@style/Folder" />
 
+        <service
+            android:name=".library.SortService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <receiver
             android:name=".widget.CategoryWidget"
             android:exported="true"
