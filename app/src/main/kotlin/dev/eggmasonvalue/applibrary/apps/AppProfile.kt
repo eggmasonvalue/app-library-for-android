@@ -56,23 +56,29 @@ data class AppProfile(
     val isMultiLauncher: Boolean,
     val osFacts: OsFacts,
 ) {
-    /** Omits empty signals and false flags to keep model input small. */
+    /** Omits empty signals, redundant fields, and false flags to keep model input focused and small. */
     fun toPromptJson(): JSONObject = toJson(compact = true)
 
     fun toCacheJson(): JSONObject = toJson(compact = false)
 
     private fun toJson(compact: Boolean): JSONObject =
         JSONObject().apply {
-            put("key", key)
+            if (!compact) put("key", key)
             put("packageName", packageName)
             put("label", label)
-            put("appLabel", appLabel)
-            put("androidCategory", androidCategory)
-            putStrings("domains", domains, compact)
-            putStrings("intentCapabilities", intentCapabilities, compact)
-            putStrings("semanticPermissions", semanticPermissions, compact)
-            putStrings("staticShortcuts", staticShortcuts, compact)
-            putStrings("componentHints", componentHints, compact)
+            if (!compact || appLabel != null) put("appLabel", appLabel)
+            if (!compact || androidCategory != null) put("androidCategory", androidCategory)
+            putStrings("domains", if (compact) domains.take(4) else domains, compact)
+            val intents =
+                if (compact) {
+                    intentCapabilities.filterNot { it == "ACTION_VIEW:http/https" }.take(6)
+                } else {
+                    intentCapabilities
+                }
+            putStrings("intentCapabilities", intents, compact)
+            putStrings("semanticPermissions", if (compact) semanticPermissions.take(6) else semanticPermissions, compact)
+            putStrings("staticShortcuts", if (compact) staticShortcuts.take(4) else staticShortcuts, compact)
+            putStrings("componentHints", if (compact) componentHints.take(6) else componentHints, compact)
             put("installSource", installSource)
             putFlag("isWebApk", isWebApk, compact)
             putFlag("isMultiLauncher", isMultiLauncher, compact)

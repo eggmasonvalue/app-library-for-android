@@ -8,12 +8,13 @@ Kotlin paths are relative to `app/src/main/kotlin/dev/eggmasonvalue/applibrary/`
 | --- | --- |
 | `build.gradle.kts`, `gradle/libs.versions.toml` | Spotless setup and dependency versions |
 | `AppLibrary.kt` | Owns stores and sorter; redraws widgets on library changes |
-| `apps/AppInspector.kt`, `apps/AppProfile.kt` | Cached per-version manifest signals and model input; `apps/` also handles launcher apps, usage and icons |
-| `settings/SettingsStore.kt`, `ui/SettingsScreen.kt` | Provider settings, wrapped credentials and connection test |
+| `apps/AppInspector.kt`, `apps/AppProfile.kt` | Cached per-version manifest signals and slim model input; `apps/` also handles launcher apps, per-launcher usage ranking (`Usage.kt`) and icons |
+| `settings/SettingsStore.kt`, `ui/SettingsScreen.kt` | Provider settings, wrapped credentials, connection test and permissions checklist |
+| `ui/SetupChecklist.kt` | Setup & permissions checklist (API key, Usage access, Notifications permission, Gemini Nano status/download) |
 | `decision/` | Common typed decision API and Gemini Decision / Cloudflare Clef clients |
-| `library/*Ontology*.kt`, `ui/OntologyScreen.kt` | Two-level taxonomy, defaults, persistence and editing |
-| `library/Sorter.kt`, `library/SortService.kt` | Full and incremental placement; foreground service for full sorts |
-| `library/Synthesizer.kt` | Deterministic fallback routing and folder sizing |
+| `library/*Ontology*.kt`, `ui/OntologyScreen.kt` | Two-level taxonomy, general-purpose defaults, persistence and editing |
+| `library/Sorter.kt`, `library/SortService.kt` | Subtree-visible 2-stage full sort and incremental placement; foreground service for full sorts |
+| `library/Synthesizer.kt` | Symmetric geometric-mean scoring, split/collapse folder sizing and `Other` fallback |
 | `library/SortTrace.kt`, `ui/TraceSheet.kt` | Persisted placement evidence and its in-app viewer |
 | `library/Refiner.kt`, `ui/RefineSheet.kt` | Parse freeform requests, propose changes and preview before applying |
 | `library/Library*.kt` | Automatic and overlapping user categories in `files/library.json` |

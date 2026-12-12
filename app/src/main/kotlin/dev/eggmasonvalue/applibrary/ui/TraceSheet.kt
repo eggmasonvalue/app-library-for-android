@@ -277,7 +277,7 @@ private fun RankedScores(
         } else {
             if (joint) {
                 Text(
-                    "Joint scores combine both stages. Device signals can boost a score above 1.",
+                    "Combined scores weigh parent probability, subcategory probability, and leaf fit.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

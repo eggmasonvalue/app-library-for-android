@@ -68,7 +68,12 @@ class SorterTest {
                 val domains = call.state.getJSONObject("domains")
                 assertEquals(3, domains.length())
                 for (domain in ontology.domains) {
-                    assertDefinition(domains.getJSONObject(domain.id), domain.name, domain.what, domain.notFor, domain.examples)
+                    val entry = domains.getJSONObject(domain.id)
+                    assertDefinition(entry, domain.name, domain.what, domain.notFor, domain.examples)
+                    assertEquals(
+                        domain.enabledLeaves().map { "${it.name}: ${it.what}" },
+                        entry.getJSONArray("subcategories").strings(),
+                    )
                 }
                 assertCompanions(call, "domains", "domain", "fits", ontology.domains.associate { it.id to it.name })
             }
@@ -250,13 +255,7 @@ class SorterTest {
             assertTrue("`$key`" in fit.instructions)
             assertTrue("`$key`" in checkNotNull(fit.trueCriteria))
             assertTrue("`$key`" in checkNotNull(fit.falseCriteria))
-            assertEquals(
-                names.mapValues { (id, name) ->
-                    val pointer = if (key == "categories") "$key[${JSONObject.quote(id)}]" else "$key.$id"
-                    "$name — see `$pointer`"
-                },
-                choice.criteria,
-            )
+            assertEquals(names, choice.criteria)
         }
     }
 
@@ -275,7 +274,7 @@ class SorterTest {
                         when (key) {
                             "uncertain" -> listOf(0.65, 0.20, 0.15)
                             "runner_up" -> listOf(0.65, 0.25, 0.10)
-                            "weak_third" -> listOf(0.66, 0.20, 0.14)
+                            "weak_third" -> listOf(0.69, 0.20, 0.11)
                             else -> listOf(0.8, 0.15, 0.05)
                         }
                     Answer.ChoiceAnswer(
@@ -366,7 +365,7 @@ class SorterTest {
             questions: Map<String, Question>,
             onStatus: ((String) -> Unit)?,
         ): DecisionResult {
-            val apps = state.getJSONArray("apps").decode { it.getString("key") }
+            val apps = state.getJSONArray("apps").decode { it.optString("key").ifEmpty { it.getString("label") } }
             calls += Call(state, apps, questions)
             assertTrue(questions.size <= maxQuestionsPerRequest)
             onStatus?.invoke("Waiting for rate limit (18s)…")

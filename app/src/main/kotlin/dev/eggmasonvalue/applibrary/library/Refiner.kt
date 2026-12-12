@@ -152,14 +152,7 @@ class NanoIntentParser : IntentParser {
             }
         val raw =
             try {
-                val model =
-                    Generation.getClient(
-                        GenerationConfig
-                            .Builder()
-                            .apply {
-                                modelConfig = ModelConfig.Builder().apply { preference = ModelPreference.FULL }.build()
-                            }.build(),
-                    )
+                val model = nanoPromptClient()
                 try {
                     model
                         .generateContent(
@@ -183,6 +176,15 @@ class NanoIntentParser : IntentParser {
         return parseOpsJson(raw, mode, prompt)
     }
 }
+
+internal fun nanoPromptClient() =
+    Generation.getClient(
+        GenerationConfig
+            .Builder()
+            .apply {
+                modelConfig = ModelConfig.Builder().apply { preference = ModelPreference.FULL }.build()
+            }.build(),
+    )
 
 private val intentInstructions =
     """

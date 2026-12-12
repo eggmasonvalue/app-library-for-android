@@ -2,6 +2,7 @@ package dev.eggmasonvalue.applibrary.library
 
 import dev.eggmasonvalue.applibrary.apps.AppProfile
 import java.util.Locale
+import kotlin.math.sqrt
 
 data class Stage1Result(
     val probabilities: Map<String, Double>,
@@ -28,8 +29,10 @@ data class SynthesisOutput(
 
 object Synthesizer {
     private const val CLEAR_NO = 0.30
+    private const val UNCERTAIN_FIT = 0.50
+    private const val LEAF_FLOOR = 0.15
     private const val ORPHAN_MIN_SCORE = 0.25
-    private const val UTILITIES = "utilities_system"
+    private const val SIBLING_MIN_SCORE = 0.10
     private const val OTHER = "Other"
 
     private data class Target(
@@ -46,9 +49,9 @@ object Synthesizer {
         val app: AppScores,
         val topDomains: List<ScoredOption>,
         val candidates: List<Candidate>,
+        val outOfOntology: Boolean,
         val notes: MutableList<String>,
     ) {
-        val outOfOntology: Boolean get() = app.stage1.fits < CLEAR_NO
         val winner: Target? get() = if (outOfOntology) null else candidates.firstOrNull()?.target
 
         fun trace(finalCategory: String): SortTrace {
@@ -66,13 +69,7 @@ object Synthesizer {
                 domainFits = app.stage1.fits,
                 outOfOntology = outOfOntology,
                 topDomains = topDomains,
-                topLeaves =
-                    candidates
-                        .asSequence()
-                        .filter { it.target.leafId != null }
-                        .take(3)
-                        .map { it.option }
-                        .toList(),
+                topLeaves = candidates.take(3).map { it.option },
                 guardrails = notes.toList(),
                 finalCategory = finalCategory,
             )
@@ -92,27 +89,42 @@ object Synthesizer {
         val domains = ontology.enabledDomains()
         val rankings = scores.map { rank(it, domains) }
         val wins = rankings.mapNotNull { it.winner }.groupingBy { it }.eachCount()
+
         val folders = linkedMapOf<Target, Folder>()
         val destinations = mutableMapOf<Target, Target>()
-        val splitParents = mutableSetOf<Target>()
-        var utilities: Target? = null
+        val splitParents = mutableSetOf<String>()
+
         for (domain in domains) {
             val parent = Target(domain.id)
             val leaves = domain.enabledLeaves()
+            if (leaves.size <= 1) {
+                val leaf = leaves.singleOrNull()
+                val target = Target(domain.id, leaf?.id)
+                folders[target] = Folder(leaf?.name ?: domain.name, domain.pinned || leaf?.pinned == true)
+                destinations[target] = target
+                destinations[parent] = target
+                continue
+            }
             val split = leaves.count { !it.pinned && wins.getOrDefault(Target(domain.id, it.id), 0) >= ontology.minSplitSize } >= 2
-            if (split) splitParents += parent
-            folders[parent] = Folder(domain.name, domain.pinned)
-            destinations[parent] = parent
-            if (domain.id == UTILITIES) utilities = parent
-            for (leaf in leaves) {
-                val target = Target(domain.id, leaf.id)
-                folders[target] = Folder(leaf.name, leaf.pinned)
-                val canStandAlone = split && wins.getOrDefault(target, 0) >= ontology.minFolderSize
-                destinations[target] = if (leaf.pinned || canStandAlone) target else parent
-                if (leaf.id == UTILITIES) utilities = target
+            if (split) {
+                splitParents += domain.id
+                for (leaf in leaves) {
+                    val target = Target(domain.id, leaf.id)
+                    folders[target] = Folder(leaf.name, leaf.pinned)
+                    destinations[target] = target
+                }
+            } else {
+                folders[parent] = Folder(domain.name, domain.pinned)
+                destinations[parent] = parent
+                for (leaf in leaves) {
+                    val target = Target(domain.id, leaf.id)
+                    folders[target] = Folder(leaf.name, leaf.pinned)
+                    destinations[target] = if (leaf.pinned) target else parent
+                }
             }
         }
-        val fallback = utilities ?: Target(null).also { folders[it] = Folder(OTHER, pinned = true) }
+
+        val fallback = Target(null).also { folders[it] = Folder(OTHER, pinned = true) }
         val initial =
             rankings.groupBy { ranking ->
                 val winner = ranking.winner
@@ -125,19 +137,19 @@ object Synthesizer {
             }
 
         // Freeze survivors from initial counts so absorption cannot depend on app processing order.
-        val survivors =
-            folders.keys.filter { target ->
-                val apps = initial[target].orEmpty()
-                val folder = folders.getValue(target)
-                apps.isNotEmpty() && (
-                    folder.pinned || folder.name == OTHER || apps.any { it.winner == null } ||
-                        apps.size >= ontology.minFolderSize
-                )
-            }
-        val survivorSet = survivors.toSet()
+        val survivorSet =
+            folders.keys
+                .filter { target ->
+                    val apps = initial[target].orEmpty()
+                    val folder = folders.getValue(target)
+                    val coherentSplitPair = target.domainId in splitParents && target.leafId != null && apps.size >= 2
+                    apps.isNotEmpty() && (
+                        folder.pinned || folder.name == OTHER || coherentSplitPair || apps.size >= ontology.minFolderSize
+                    )
+                }.toSet()
+
         val placed = mutableMapOf<Target, MutableSet<String>>()
         val traces = linkedMapOf<String, SortTrace>()
-        val unresolved = mutableMapOf<Target, MutableList<Ranking>>()
 
         fun place(
             ranking: Ranking,
@@ -147,7 +159,9 @@ object Synthesizer {
             val key = ranking.app.profile.key
             val category = folders.getValue(target).name
             val winner = ranking.winner
-            if (winner != null && winner != source && winner != target && folders.getValue(winner).name != folders.getValue(source).name) {
+            if (winner != null && winner != source && winner != target &&
+                folders.getValue(winner).name != folders.getValue(source).name
+            ) {
                 ranking.notes += "Collapsed ${folders.getValue(winner).name} into ${folders.getValue(source).name}"
             }
             if (source != target) ranking.notes += "Absorbed ${folders.getValue(source).name} into $category"
@@ -156,37 +170,14 @@ object Synthesizer {
         }
 
         for ((source, apps) in initial) {
-            val parent = Target(source.domainId)
             for (ranking in apps) {
                 val target =
-                    source.takeIf { it in survivorSet }
-                        ?: bestSurvivingTarget(ranking, destinations, survivorSet)
-                        ?: parent.takeIf { it in survivorSet }
-                if (target != null) {
-                    place(ranking, source, target)
-                } else {
-                    unresolved.getOrPut(parent) { mutableListOf() }.add(ranking)
-                }
-            }
-        }
-
-        for ((parent, apps) in unresolved) {
-            // Recover tiny leaf folders only when the parent remainder could not survive on its own.
-            val byLeaf = apps.groupBy { if (parent in splitParents) checkNotNull(it.winner) else parent }
-            for ((target, members) in byLeaf) {
-                if (members.size >= 2) members.forEach { place(it, destinations.getValue(checkNotNull(it.winner)), target) }
-            }
-            val singles = byLeaf.values.filter { it.size == 1 }.flatten()
-            for (ranking in singles) {
-                val source = destinations.getValue(checkNotNull(ranking.winner))
-                val target =
-                    if (singles.size >= 2 || byLeaf[parent].orEmpty().size >= 2) {
-                        parent
+                    if (source in survivorSet) {
+                        source
                     } else {
-                        ranking.candidates
-                            .firstOrNull {
-                                it.target.domainId == parent.domainId && it.target.leafId != null && it.target in survivorSet
-                            }?.target ?: source
+                        bestSurvivingTarget(ranking, destinations, survivorSet)
+                            ?: bestSurvivingSibling(ranking, source, splitParents, destinations, survivorSet)
+                            ?: source
                     }
                 place(ranking, source, target)
             }
@@ -212,10 +203,24 @@ object Synthesizer {
         ranking.candidates
             .asSequence()
             .takeWhile { it.option.score >= ORPHAN_MIN_SCORE }
-            .map { candidate ->
-                // The actual utility leaf can survive as a fallback folder even when normal apps collapse.
-                candidate.target.takeIf { it in survivors } ?: destinations.getValue(candidate.target)
-            }.firstOrNull { it in survivors }
+            .mapNotNull { candidate -> destinations[candidate.target] }
+            .firstOrNull { it in survivors }
+
+    private fun bestSurvivingSibling(
+        ranking: Ranking,
+        source: Target,
+        splitParents: Set<String>,
+        destinations: Map<Target, Target>,
+        survivors: Set<Target>,
+    ): Target? {
+        val domainId = source.domainId ?: return null
+        if (domainId !in splitParents) return null
+        return ranking.candidates
+            .asSequence()
+            .filter { it.target.domainId == domainId && it.option.score >= SIBLING_MIN_SCORE }
+            .mapNotNull { destinations[it.target] }
+            .firstOrNull { it in survivors }
+    }
 
     private fun rank(
         app: AppScores,
@@ -228,89 +233,45 @@ object Synthesizer {
                     app.stage1.probabilities[domain.id]?.let { ScoredOption(domain.id, domain.name, it) }
                 }.sortedByDescending { it.score }
                 .take(3)
-        val candidates = linkedMapOf<Target, Candidate>()
-        val outOfOntology = app.stage1.fits < CLEAR_NO
-        if (outOfOntology) notes += "Out of ontology (fits=${rounded(app.stage1.fits)})"
+        val candidates = mutableListOf<Candidate>()
+        var outOfOntology = app.stage1.fits < CLEAR_NO
+        if (outOfOntology) {
+            notes += "Out of ontology (fits=${rounded(app.stage1.fits)})"
+            return Ranking(app, topDomains, emptyList(), outOfOntology = true, notes = notes)
+        }
+
+        val evaluatedLeafFits = mutableListOf<Double>()
         for (domain in domains) {
             val p = app.stage1.probabilities[domain.id] ?: continue
+            if (p <= 0.0) continue
             val leaves = domain.enabledLeaves()
-
-            fun add(
-                leaf: LeafSpec?,
-                score: Double,
-                fits: Double? = null,
-            ) {
-                val target = Target(domain.id, leaf?.id)
-                candidates[target] = Candidate(target, ScoredOption(leaf?.id ?: domain.id, leaf?.name ?: domain.name, score, fits))
-            }
             if (leaves.size <= 1) {
-                add(leaves.singleOrNull(), p)
+                val leaf = leaves.singleOrNull()
+                val target = Target(domain.id, leaf?.id)
+                val option = ScoredOption(leaf?.id ?: domain.id, leaf?.name ?: domain.name, p * app.stage1.fits)
+                candidates += Candidate(target, option)
             } else {
                 val stage2 = app.stage2ByDomain[domain.id] ?: continue
-                val fits = stage2.fits
-                val weight = if (fits < CLEAR_NO) fits else 0.5 + 0.5 * fits
-                if (fits < CLEAR_NO) {
-                    add(null, p * (1.0 - fits) * 0.85)
-                    notes += "Low leaf fit for ${domain.name} (${rounded(fits)}); considered parent folder"
-                }
+                val leafFits = stage2.fits
+                evaluatedLeafFits += leafFits
                 for (leaf in leaves) {
                     val conditional = stage2.probabilities[leaf.id] ?: continue
-                    add(leaf, p * conditional * weight, fits)
-                }
-            }
-        }
-        if (!outOfOntology) applyGuardrails(app.profile, domains, candidates, notes)
-        return Ranking(app, topDomains, candidates.values.sortedByDescending { it.option.score }, notes)
-    }
-
-    private fun applyGuardrails(
-        profile: AppProfile,
-        domains: List<DomainSpec>,
-        candidates: MutableMap<Target, Candidate>,
-        notes: MutableList<String>,
-    ) {
-        // Compare against the unmodified scores so independent facts cannot suppress one another.
-        val originalOptions = candidates.values.map { it.option }
-        val byLeaf = candidates.values.filter { it.target.leafId != null }.associateBy { it.option.id }
-
-        fun score(id: String) = byLeaf[id]?.option?.score ?: 0.0
-
-        fun boost(
-            id: String,
-            factor: Double,
-            why: String,
-            threshold: Double = 0.10,
-        ) {
-            val candidate = byLeaf[id] ?: return
-            if (candidate.option.score <= threshold) return
-            candidates[candidate.target] = candidate.copy(option = candidate.option.copy(score = candidate.option.score * factor))
-            notes += "$why: boosted ${candidate.option.name}"
-        }
-        val facts = profile.osFacts
-        if (facts.isAndroidGame) {
-            if (score("games") > 0.15) {
-                boost("games", 1.35, "Android game", threshold = 0.15)
-            } else if (profile.androidCategory == "GAME" && byLeaf.values.none { it.option.id != "games" && it.option.score > 0.85 }) {
-                for (domain in domains) {
-                    val leaf = domain.enabledLeaves().find { it.id == "games" } ?: continue
+                    // Geometric mean keeps multi-leaf paths comparable with 1-leaf domains, weighted by leaf fit.
+                    val score = sqrt((p * conditional).coerceAtLeast(0.0)) * leafFits
                     val target = Target(domain.id, leaf.id)
-                    val option = byLeaf[leaf.id]?.option ?: ScoredOption(leaf.id, leaf.name, 0.0)
-                    candidates[target] = Candidate(target, option.copy(score = 0.60))
-                    notes += "Android GAME category: raised ${leaf.name} to 0.60"
-                    break
+                    candidates += Candidate(target, ScoredOption(leaf.id, leaf.name, score, leafFits))
                 }
             }
         }
-        val strongNonBanking = originalOptions.any { it.id != "banking_payments" && it.score > 0.75 }
-        if ((facts.hasUpiIntent || facts.hasHostApduService) && !(profile.isMultiLauncher && strongNonBanking)) {
-            boost("banking_payments", 1.25, "UPI or tap-to-pay service")
+        candidates.sortByDescending { it.option.score }
+        val best = candidates.firstOrNull()?.option?.score ?: 0.0
+        if (best < LEAF_FLOOR && app.stage1.fits < UNCERTAIN_FIT &&
+            evaluatedLeafFits.isNotEmpty() && evaluatedLeafFits.all { it < CLEAR_NO }
+        ) {
+            outOfOntology = true
+            notes += "No matching subcategory (best leaf fit=${rounded(evaluatedLeafFits.max())})"
         }
-        if (facts.hasVpnService && score("dev_networking") <= 0.75) boost("vpn_privacy", 1.25, "VPN service")
-        val videoLeads = score("video_tv") > 0.55 && originalOptions.none { it.score > score("video_tv") }
-        if (facts.hasMediaBrowserService && !videoLeads) boost("music_audio", 1.20, "Media browser service")
-        if (facts.hasAutofillOrCredentialService) boost("passwords_auth", 1.25, "Autofill or credential service")
-        if (facts.isLauncherOrIconPack) boost("launchers_theming", 1.35, "Launcher or icon pack")
-        if (facts.isWearOrWatchface) boost("wearables_hardware", 1.30, "Wear OS or watch face")
+        return Ranking(app, topDomains, candidates, outOfOntology, notes)
     }
 
     private fun rounded(value: Double): String = String.format(Locale.ROOT, "%.2f", value)

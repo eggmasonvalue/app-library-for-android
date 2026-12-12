@@ -33,16 +33,19 @@ class OntologyTest {
     }
 
     @Test
-    fun `defaults include all explicitly listed leaves with unique valid IDs and criteria`() {
+    fun `defaults include clean general-purpose domains and leaves with unique valid IDs and criteria`() {
         val defaults = DefaultOntology.create()
-        assertEquals(12, defaults.domains.size)
-        // The plan heading says 31, but its table and the standardized ID list both enumerate these 32.
+        assertEquals(DefaultOntology.CURRENT_VERSION, defaults.version)
+        assertEquals(5, defaults.minSplitSize)
+        assertEquals(3, defaults.minFolderSize)
+        assertEquals(15, defaults.domains.size)
         val ids =
             """
-            banking_payments investing_markets messaging_calls email telecom_isp social_forums jobs_careers
-            food_groceries shopping events_services maps_navigation rides_transit video_tv music_audio news_reading sports games
-            camera_photos notes_docs tasks_calendar learning ai_assistants dev_networking fitness_workouts medical_pharmacy
-            passwords_auth vpn_privacy gov_id_safety launchers_theming wearables_hardware browsers_search utilities_system
+            banking_payments investing_markets messaging_mail telecom_isp social_forums jobs_careers
+            food_groceries shopping events_services maps_navigation rides_transit video_tv music_audio sports
+            news_reading_leaf games camera_photos notes_docs tasks_calendar learning ai_assistants dev_networking
+            fitness_workouts medical_pharmacy passwords_auth vpn_privacy gov_id_safety launchers_theming
+            wearables_hardware browsers_search utilities_system
         """.trim().split(Regex("\\s+"))
         assertEquals(ids, defaults.domains.flatMap { d -> d.leaves.map { it.id } })
         assertTrue(defaults.validate().isEmpty())
@@ -50,6 +53,7 @@ class OntologyTest {
             assertRules(domain.what, domain.notFor, domain.examples)
             domain.leaves.forEach { assertRules(it.what, it.notFor, it.examples) }
         }
+        assertFalse(DefaultOntology.isUnmodifiedV1(defaults))
     }
 
     @Test

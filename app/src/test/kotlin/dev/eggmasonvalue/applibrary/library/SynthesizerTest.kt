@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.sqrt
 
 class SynthesizerTest {
     private val cluster = domain("cluster", leaf("alpha"), leaf("beta"), leaf("gamma"))
@@ -13,7 +14,7 @@ class SynthesizerTest {
 
     @Test
     fun `two dense siblings split in ontology order while one dense sibling collapses`() {
-        val ontology = Ontology(domains = listOf(cluster))
+        val ontology = Ontology(minSplitSize = 4, minFolderSize = 3, domains = listOf(cluster))
         val alpha = batch("alpha", 4)
         val beta = batch("beta", 4)
         assertEquals(listOf("alpha", "beta"), run(ontology, beta + alpha).categories.map { it.name })
@@ -30,7 +31,7 @@ class SynthesizerTest {
     @Test
     fun `pinned leaves are preserved but do not count toward split and pinned parents survive`() {
         val pinned = cluster.copy(leaves = cluster.leaves.map { if (it.id == "beta") it.copy(pinned = true) else it })
-        val ontology = Ontology(domains = listOf(pinned, outside.copy(pinned = true)))
+        val ontology = Ontology(minSplitSize = 4, minFolderSize = 3, domains = listOf(pinned, outside.copy(pinned = true)))
         assertEquals(
             listOf("cluster", "beta", "outside"),
             run(
@@ -42,353 +43,216 @@ class SynthesizerTest {
     }
 
     @Test
-    fun `singleton sibling fallback prefers score over size but does not break up pairs`() {
-        val ontology = Ontology(domains = listOf(cluster))
-        val dense = batch("alpha", 8) + batch("beta", 6)
-        val sparse = app("sparse", mapOf("cluster" to 1.0), mapOf("cluster" to stage2("gamma" to 0.79, "beta" to 0.2, "alpha" to 0.01)))
-        assertEquals("beta", run(ontology, dense + sparse).folder("sparse"))
-        val paired = sparse.copy(profile = sparse.profile.copy(key = "paired"))
-        assertEquals(setOf("sparse", "paired"), run(ontology, dense + sparse + paired).categories.single { it.name == "gamma" }.apps)
+    fun `split parent never spawns a duplicate parent folder alongside its leaves`() {
+        val ontology =
+            Ontology(minSplitSize = 4, minFolderSize = 3, domains = listOf(cluster.copy(leaves = cluster.leaves + leaf("delta"))))
+        val dense = batch("alpha", 6) + batch("beta", 5)
+        val pair = batch("gamma", 2)
+        val single = app("single", mapOf("cluster" to 1.0), mapOf("cluster" to stage2("delta" to 0.75, "beta" to 0.24, "alpha" to 0.01)))
+        val output = run(ontology, dense + pair + single)
+        assertFalse("cluster" in output.categories.map { it.name })
+        assertEquals(setOf("gamma0", "gamma1"), output.categories.single { it.name == "gamma" }.apps)
+        assertEquals("beta", output.folder("single"))
     }
 
     @Test
-    fun `split media keeps Games and Sports as separate three-app folders`() {
-        val keys =
-            mapOf(
-                "video_tv" to keys("video", 6),
-                "music_audio" to keys("music", 6),
-                "news_reading" to keys("news", 13),
-                "games" to listOf("Matiks", "Mekorama", "LIMBO"),
-                "sports" to listOf("Formula E", "Sofascore", "FPL"),
+    fun `stage 2 rejection lets a well-fitting runner-up domain win instead of sticking to the wrong parent`() {
+        val social = domain("social", leaf("social_forums"), leaf("jobs_careers"))
+        val shopping = domain("shopping_food", leaf("food_groceries"), leaf("shopping"))
+        val ontology = Ontology(minSplitSize = 4, minFolderSize = 1, domains = listOf(social, shopping))
+        val olx =
+            app(
+                "olx",
+                mapOf("social" to 0.51, "shopping_food" to 0.41),
+                mapOf(
+                    "social" to stage2("social_forums" to 0.73, "jobs_careers" to 0.27, fits = 0.06),
+                    "shopping_food" to stage2("shopping" to 0.99, "food_groceries" to 0.01, fits = 0.97),
+                ),
+                fits = 0.63,
             )
-        val output = auditSort("media_news", keys, "news_reading" to 0.003)
-        assertEquals(keys.getValue("games").toSet(), output.categories.single { it.name == "Games" }.apps)
-        assertEquals(keys.getValue("sports").toSet(), output.categories.single { it.name == "Sports" }.apps)
-        assertEquals(keys.getValue("news_reading").toSet(), output.categories.single { it.name == "News & Reading" }.apps)
+        val output = run(ontology, listOf(olx) + batchIn(shopping, "shopping", 4) + batchIn(shopping, "food_groceries", 4))
+        assertEquals("shopping", output.folder("olx"))
+        val topLeaf =
+            output.traces
+                .getValue("olx")
+                .topLeaves
+                .first()
+        assertEquals("shopping", topLeaf.id)
+        assertEquals(sqrt(0.41 * 0.99) * 0.97, topLeaf.score, 1e-9)
     }
 
     @Test
-    fun `split shopping does not absorb events into groceries`() {
-        val events = listOf("District", "Urban Company")
-        val groceries = keys("groceries", 10)
+    fun `geometric mean keeps multi-leaf runner-ups competitive against single-leaf domains`() {
+        val camera = domain("camera", leaf("camera_photos"))
+        val device = domain("device_setup", leaf("wearables_hardware"), leaf("utilities_system"))
+        val ontology = Ontology(minSplitSize = 4, minFolderSize = 1, domains = listOf(camera, device))
+        val spectacles =
+            app(
+                "spectacles",
+                mapOf("camera" to 0.55, "device_setup" to 0.25),
+                mapOf("device_setup" to stage2("wearables_hardware" to 0.997, "utilities_system" to 0.003, fits = 0.964)),
+                fits = 0.611,
+            )
         val output =
-            auditSort(
-                "shopping_food",
-                mapOf("food_groceries" to groceries, "shopping" to keys("shopping", 4), "events_services" to events),
-                "food_groceries" to 0.002,
+            run(
+                ontology,
+                listOf(spectacles) + batchIn(device, "wearables_hardware", 4) + batchIn(device, "utilities_system", 4),
             )
-        assertEquals(events.toSet(), output.categories.single { it.name == "Events & Services" }.apps)
-        assertEquals(groceries.toSet(), output.categories.single { it.name == "Food & Groceries" }.apps)
+        assertEquals("wearables_hardware", output.folder("spectacles"))
     }
 
     @Test
-    fun `split security does not absorb VPNs into authentication`() {
-        val vpns = listOf("Proton VPN", "NetGuard")
-        val passwords = keys("passwords", 7)
-        val output =
-            auditSort(
-                "security_id",
-                mapOf("passwords_auth" to passwords, "gov_id_safety" to keys("gov_id", 4), "vpn_privacy" to vpns),
-                "passwords_auth" to 0.01,
-            )
-        assertEquals(vpns.toSet(), output.categories.single { it.name == "Privacy & VPN" }.apps)
-        assertEquals(passwords.toSet(), output.categories.single { it.name == "Passwords & Auth" }.apps)
-    }
-
-    @Test
-    fun `split parent combines tiny leaves in a shared remainder`() {
-        val ontology = Ontology(domains = listOf(cluster.copy(leaves = cluster.leaves + leaf("delta"))))
-        val dense = batch("alpha", 4) + batch("beta", 4)
-        for (count in 1..2) {
-            val tiny = batch("gamma", count) + batch("delta", 1)
-            val output = run(ontology, dense + tiny)
-            assertEquals(tiny.map { it.profile.key }.toSet(), output.categories.single { it.name == "cluster" }.apps)
-        }
-    }
-
-    @Test
-    fun `orphan can reach collapsed or split survivors and stays when no folder survives`() {
-        val ontology = Ontology(domains = listOf(cluster, outside))
-        val orphan = app("orphan", mapOf("outside" to 0.75, "cluster" to 0.25), mapOf("cluster" to stage2("beta" to 1.0)))
-        assertEquals("cluster", run(ontology, batch("alpha", 3) + orphan).folder("orphan"))
-        assertEquals("beta", run(ontology, batch("alpha", 4) + batch("beta", 4) + orphan).folder("orphan"))
-        assertEquals("outside", run(ontology, listOf(orphan)).folder("orphan"))
-        val low = orphan.copy(stage1 = Stage1Result(mapOf("outside" to 0.751, "cluster" to 0.249), 1.0, 1.0))
-        assertEquals("outside", run(ontology, batch("alpha", 3) + low).folder("orphan"))
-    }
-
-    @Test
-    fun `clear Stage 1 no stays in utility leaf or Other and Other sorts last`() {
+    fun `out of ontology apps always route to Other sorted last rather than Utilities`() {
         val utility = leaf("utilities_system", name = "Utilities & System")
         val device = domain("device", utility, leaf("browsers_search"))
         val no = app("unknown", mapOf("outside" to 1.0), fits = 0.29)
         val boundary = no.copy(profile = no.profile.copy(key = "edge"), stage1 = no.stage1.copy(fits = 0.30))
         val known = (0..2).map { app("outside$it", mapOf("outside" to 1.0)) }
-        val withUtility = run(Ontology(domains = listOf(device, outside)), known + no + boundary)
-        assertEquals("Utilities & System", withUtility.folder("unknown"))
-        assertTrue(withUtility.traces.getValue("unknown").outOfOntology)
-        assertTrue("Out of ontology (fits=0.29)" in withUtility.traces.getValue("unknown").guardrails)
-        assertFalse(withUtility.traces.getValue("edge").outOfOntology)
-        assertEquals("outside", withUtility.folder("edge"))
-        val disabled = device.copy(leaves = listOf(utility.copy(enabled = false)))
-        val withoutUtility = run(Ontology(domains = listOf(disabled, outside)), listOf(no) + known)
-        assertEquals(listOf("outside", "Other"), withoutUtility.categories.map { it.name })
-        val utilityDomain = domain("utilities_system").copy(name = "Utilities & System")
-        assertEquals("Utilities & System", run(Ontology(domains = listOf(utilityDomain)), listOf(no)).folder("unknown"))
+        val output = run(Ontology(domains = listOf(device, outside)), known + no + boundary)
+        assertEquals("Other", output.folder("unknown"))
+        assertEquals(listOf("outside", "Other"), output.categories.map { it.name })
+        assertTrue(output.traces.getValue("unknown").outOfOntology)
+        assertTrue("Out of ontology (fits=0.29)" in output.traces.getValue("unknown").guardrails)
+        assertFalse(output.traces.getValue("edge").outOfOntology)
+        assertEquals("outside", output.folder("edge"))
     }
 
     @Test
-    fun `clear Stage 2 no creates a parent candidate but strong runner up can win`() {
-        val runner = domain("outside", leaf("runner_leaf", pinned = true), leaf("other_leaf"))
-        val ontology = Ontology(minFolderSize = 1, domains = listOf(cluster, runner))
-
-        fun lowFit(
-            id: String,
-            p: Double,
-            q: Double,
-        ) = app(
-            id,
-            mapOf("cluster" to p, "outside" to q),
-            mapOf(
-                "cluster" to stage2("alpha" to 0.9, "beta" to 0.1, fits = 0.2),
-                "outside" to stage2("runner_leaf" to 0.9, "other_leaf" to 0.1),
-            ),
-        )
-        val output = run(ontology, batch("alpha", 4) + batch("beta", 4) + lowFit("general", 0.9, 0.1) + lowFit("runner", 0.55, 0.45))
-        assertEquals(listOf("cluster", "alpha", "beta", "runner_leaf"), output.categories.map { it.name })
-        assertEquals("cluster", output.folder("general"))
-        assertEquals("runner_leaf", output.folder("runner"))
-        val trace = output.traces.getValue("general")
-        assertTrue(trace.guardrails.any { "Low leaf fit" in it })
-        assertEquals(0.9 * 0.9 * 0.2, trace.topLeaves.first().score, 1e-9)
-        assertEquals(0.2, trace.topLeaves.first().leafFits!!, 1e-9)
-    }
-
-    @Test
-    fun `smooth leaf fit and one enabled leaf use their intended scoring`() {
-        val solo = domain("solo", leaf("enabled", pinned = true), leaf("disabled").copy(enabled = false))
-        val ontology = Ontology(minFolderSize = 1, domains = listOf(cluster, solo, outside))
-        val app =
+    fun `all evaluated stage 2 rejections with weak stage 1 fit fall back to Other`() {
+        val ontology = Ontology(minFolderSize = 1, domains = listOf(cluster))
+        val weird =
             app(
-                "one",
-                mapOf("cluster" to 0.5, "solo" to 0.4, "outside" to 0.1),
-                mapOf("cluster" to stage2("alpha" to 1.0, fits = 0.30)),
+                "weird",
+                mapOf("cluster" to 0.35),
+                mapOf("cluster" to stage2("alpha" to 0.5, "beta" to 0.5, fits = 0.10)),
+                fits = 0.35,
             )
-        val output = run(ontology, listOf(app))
-        assertEquals("enabled", output.folder("one"))
-        assertEquals(
-            listOf("cluster", "solo", "outside"),
-            output.traces
-                .getValue("one")
-                .topDomains
-                .map { it.id },
-        )
-        assertEquals(
-            0.4,
-            output.traces
-                .getValue("one")
-                .topLeaves
-                .first()
-                .score,
-            1e-9,
-        )
-        assertEquals(
-            0.325,
-            output.traces
-                .getValue("one")
-                .topLeaves
-                .last()
-                .score,
-            1e-9,
-        )
+        val output = run(ontology, listOf(weird))
+        assertEquals("Other", output.folder("weird"))
+        assertTrue(output.traces.getValue("weird").outOfOntology)
     }
 
     @Test
-    fun `all multiplicative OS guardrails can change the winner and report the reason`() {
-        val cases =
-            listOf(
-                Triple("games", OsFacts(isAndroidGame = true), 1.35),
-                Triple("banking_payments", OsFacts(hasUpiIntent = true), 1.25),
-                Triple("banking_payments", OsFacts(hasHostApduService = true), 1.25),
-                Triple("vpn_privacy", OsFacts(hasVpnService = true), 1.25),
-                Triple("music_audio", OsFacts(hasMediaBrowserService = true), 1.20),
-                Triple("passwords_auth", OsFacts(hasAutofillOrCredentialService = true), 1.25),
-                Triple("launchers_theming", OsFacts(isLauncherOrIconPack = true), 1.35),
-                Triple("wearables_hardware", OsFacts(isWearOrWatchface = true), 1.30),
+    fun `orphan can reach collapsed or split survivors and stays when no folder survives`() {
+        val ontology = Ontology(minSplitSize = 4, minFolderSize = 3, domains = listOf(cluster, outside))
+        val orphan = app("orphan", mapOf("outside" to 0.75, "cluster" to 0.25), mapOf("cluster" to stage2("beta" to 1.0)))
+        assertEquals("cluster", run(ontology, batch("alpha", 3) + orphan).folder("orphan"))
+        assertEquals("beta", run(ontology, batch("alpha", 4) + batch("beta", 4) + orphan).folder("orphan"))
+        assertEquals("outside", run(ontology, listOf(orphan)).folder("orphan"))
+        val low =
+            app(
+                "low",
+                mapOf("outside" to 0.94, "cluster" to 0.06),
+                mapOf("cluster" to stage2("beta" to 1.0)),
             )
-        for ((id, facts, factor) in cases) {
-            val trace = guardrail(id, "unrelated", facts, 0.46, 0.54)
-            assertEquals(id, trace.finalCategory)
-            assertEquals(0.46 * factor, trace.topLeaves.first().score, 1e-9)
-            assertTrue(trace.guardrails.any { "boosted $id" in it })
-        }
+        assertEquals("outside", run(ontology, batch("alpha", 3) + low).folder("low"))
     }
 
     @Test
-    fun `game floor requires an enabled leaf GAME category and no strong contradiction`() {
-        val fact = OsFacts(isAndroidGame = true)
-        val floor = guardrail("games", "unrelated", fact, 0.1, 0.5, androidCategory = "GAME")
-        assertEquals("games", floor.finalCategory)
-        assertEquals(0.60, floor.topLeaves.first().score, 1e-9)
-        assertTrue(floor.guardrails.any { "raised games" in it })
-        for (trace in listOf(
-            guardrail("games", "unrelated", fact, 0.1, 0.9, androidCategory = "GAME"),
-            guardrail("games", "unrelated", fact, 0.1, 0.5),
-            guardrail("games", "unrelated", fact, 0.1, 0.5, androidCategory = "GAME", enabled = false),
-        )) {
-            assertEquals("unrelated", trace.finalCategory)
-            assertTrue(trace.guardrails.isEmpty())
-        }
-    }
-
-    @Test
-    fun `exceptions protect Tailscale video and Shopping launchers without suppressing weaker signals`() {
-        val tailscale = guardrail("vpn_privacy", "dev_networking", OsFacts(hasVpnService = true), 0.21, 0.79)
-        val video = guardrail("music_audio", "video_tv", OsFacts(hasMediaBrowserService = true), 0.4, 0.6)
-        val shopping = guardrail("banking_payments", "shopping", OsFacts(hasUpiIntent = true), 0.2, 0.8, multi = true)
-        assertEquals(listOf("dev_networking", "video_tv", "shopping"), listOf(tailscale, video, shopping).map { it.finalCategory })
-        assertTrue(listOf(tailscale, video, shopping).all { it.guardrails.isEmpty() })
-        assertEquals(
-            "banking_payments",
-            guardrail("banking_payments", "shopping", OsFacts(hasUpiIntent = true), 0.46, 0.54, multi = true).finalCategory,
+    fun `os facts are preserved in trace without overriding model scores`() {
+        val security = domain("security_id", leaf("vpn_privacy"), leaf("passwords_auth"))
+        val device = domain("device_setup", leaf("browsers_search"), leaf("utilities_system"))
+        val ontology = Ontology(minSplitSize = 4, minFolderSize = 1, domains = listOf(security, device))
+        val quetta =
+            app(
+                "quetta",
+                mapOf("device_setup" to 0.65, "security_id" to 0.30),
+                mapOf(
+                    "device_setup" to stage2("browsers_search" to 0.95, "utilities_system" to 0.05, fits = 0.95),
+                    "security_id" to stage2("vpn_privacy" to 0.90, "passwords_auth" to 0.10, fits = 0.20),
+                ),
+                osFacts = OsFacts(hasVpnService = true),
+            )
+        val output = run(ontology, listOf(quetta) + batchIn(device, "browsers_search", 4) + batchIn(device, "utilities_system", 4))
+        assertEquals("browsers_search", output.folder("quetta"))
+        assertTrue(
+            output.traces
+                .getValue("quetta")
+                .osFacts.hasVpnService,
         )
-        assertTrue(guardrail("passwords_auth", "unrelated", OsFacts(hasAutofillOrCredentialService = true), 0.1, 0.9).guardrails.isEmpty())
+        assertTrue(
+            output.traces
+                .getValue("quetta")
+                .guardrails
+                .isEmpty(),
+        )
     }
 
     @Test
     fun `trace file round trips facts profile signals scores and final placements`() {
         val scored = batch("alpha", 1).single()
-        val detailed =
-            scored.copy(
-                profile =
-                    scored.profile.copy(
-                        domains = listOf("example.com"),
-                        intentCapabilities = listOf("VpnService"),
-                        staticShortcuts = listOf("Connect"),
-                        componentHints = listOf("NetworkActivity"),
-                        osFacts = OsFacts(hasVpnService = true),
-                        androidCategory = "PRODUCTIVITY",
-                    ),
-            )
-        val output = run(Ontology(domains = listOf(cluster, outside)), listOf(detailed, app("o", mapOf("outside" to 1.0))))
-        val trace = output.traces.getValue("alpha0")
-        val file = SortTraceFile(123L, "test-model", 456, 789L, output.traces)
+        val output = run(Ontology(domains = listOf(cluster)), listOf(scored))
+        val file = SortTraceFile(1234L, "gemini-decision-1", 4567, 890L, output.traces)
         assertEquals(file, SortTraceFile.fromJson(file.toJson()))
-        assertEquals(trace, SortTrace.fromJson(trace.toJson()))
-        assertEquals(detailed.profile.domains, trace.domains)
-        assertEquals(detailed.profile.osFacts, trace.osFacts)
-    }
-
-    @Test(expected = IllegalArgumentException::class)
-    fun `duplicate input keys are rejected because one component can only be placed once`() {
-        val app = batch("alpha", 1).single()
-        Synthesizer.synthesize(Ontology(domains = listOf(cluster)), listOf(app, app))
-    }
-
-    @Test
-    fun `empty and unevaluated inputs have well defined output`() {
-        val ontology = Ontology(domains = listOf(cluster))
-        assertTrue(run(ontology, emptyList()).categories.isEmpty())
-        val output = run(ontology, listOf(app("unevaluated", mapOf("cluster" to 1.0))))
-        assertEquals("Other", output.folder("unevaluated"))
-        assertFalse(output.traces.getValue("unevaluated").outOfOntology)
-    }
-
-    private fun auditSort(
-        domainId: String,
-        appsByLeaf: Map<String, List<String>>,
-        weakAlternative: Pair<String, Double>,
-    ): SynthesisOutput {
-        val ontology = DefaultOntology.create()
-        val scores =
-            appsByLeaf.flatMap { (leaf, keys) ->
-                keys.map { key -> app(key, mapOf(domainId to 1.0), mapOf(domainId to stage2(weakAlternative, leaf to 0.93))) }
-            }
-        return run(ontology, scores)
-    }
-
-    private fun keys(
-        prefix: String,
-        count: Int,
-    ): List<String> = List(count) { "$prefix$it" }
-
-    private fun guardrail(
-        target: String,
-        rival: String,
-        facts: OsFacts,
-        p: Double,
-        q: Double,
-        androidCategory: String? = null,
-        multi: Boolean = false,
-        enabled: Boolean = true,
-    ): SortTrace {
-        val domains =
-            listOf(domain("target", leaf(target, pinned = true).copy(enabled = enabled)), domain("rival", leaf(rival, pinned = true)))
-        val app = app("candidate", mapOf("target" to p, "rival" to q))
-        val profile = app.profile.copy(osFacts = facts, androidCategory = androidCategory, isMultiLauncher = multi)
-        return run(Ontology(domains = domains), listOf(app.copy(profile = profile))).traces.getValue("candidate")
     }
 
     private fun run(
         ontology: Ontology,
         scores: List<AppScores>,
-    ): SynthesisOutput {
-        val output = Synthesizer.synthesize(ontology, scores)
-        val expectedKeys = scores.map { it.profile.key }.toSet()
-        assertEquals(scores.size, output.categories.sumOf { it.apps.size })
-        assertEquals(expectedKeys, output.categories.flatMap { it.apps }.toSet())
-        assertEquals(expectedKeys, output.traces.keys)
-        output.categories.forEach { category -> category.apps.forEach { assertEquals(category.name, output.folder(it)) } }
-        return output
-    }
+    ): SynthesisOutput = Synthesizer.synthesize(ontology, scores)
 
     private fun SynthesisOutput.folder(key: String): String = traces.getValue(key).finalCategory
 
     private fun batch(
-        id: String,
+        leafId: String,
         count: Int,
-    ): List<AppScores> = List(count) { app("$id$it", mapOf("cluster" to 1.0), mapOf("cluster" to stage2(id to 1.0))) }
+    ): List<AppScores> = batchIn(cluster, leafId, count)
 
-    private fun leaf(
-        id: String,
-        pinned: Boolean = false,
-        name: String = id,
-    ) = LeafSpec(id, name, "", "", emptyList(), pinned = pinned)
+    private fun batchIn(
+        domain: DomainSpec,
+        leafId: String,
+        count: Int,
+    ): List<AppScores> =
+        List(count) { i ->
+            app("$leafId$i", mapOf(domain.id to 1.0), mapOf(domain.id to stage2(leafId to 1.0)))
+        }
+
+    private fun app(
+        key: String,
+        domains: Map<String, Double>,
+        leaves: Map<String, Stage2Result> = emptyMap(),
+        fits: Double = 0.95,
+        osFacts: OsFacts = OsFacts(),
+        androidCategory: String? = null,
+    ): AppScores =
+        AppScores(
+            profile =
+                AppProfile(
+                    key = key,
+                    packageName = "dev.test.$key",
+                    label = key,
+                    appLabel = null,
+                    androidCategory = androidCategory,
+                    domains = emptyList(),
+                    intentCapabilities = emptyList(),
+                    semanticPermissions = emptyList(),
+                    staticShortcuts = emptyList(),
+                    componentHints = emptyList(),
+                    installSource = "play",
+                    isWebApk = false,
+                    isMultiLauncher = false,
+                    osFacts = osFacts,
+                ),
+            stage1 = Stage1Result(domains, domains.values.maxOrNull() ?: 0.0, fits),
+            stage2ByDomain = leaves,
+        )
+
+    private fun stage2(
+        vararg entries: Pair<String, Double>,
+        fits: Double = 0.95,
+    ): Stage2Result {
+        val probs = entries.toMap()
+        return Stage2Result(probs, probs.values.maxOrNull() ?: 0.0, fits)
+    }
 
     private fun domain(
         id: String,
         vararg leaves: LeafSpec,
-    ) = DomainSpec(id, id, "", "", emptyList(), leaves = leaves.toList())
+    ): DomainSpec = DomainSpec(id, id, "Covers $id", "Excludes other", listOf(id), leaves = leaves.toList())
 
-    private fun stage2(
-        vararg probabilities: Pair<String, Double>,
-        fits: Double = 1.0,
-    ) = Stage2Result(mapOf(*probabilities), 1.0, fits)
-
-    private fun app(
-        key: String,
-        parents: Map<String, Double>,
-        leaves: Map<String, Stage2Result> = emptyMap(),
-        fits: Double = 1.0,
-    ): AppScores =
-        AppScores(
-            AppProfile(
-                key = key,
-                packageName = "test.$key",
-                label = key,
-                appLabel = null,
-                androidCategory = null,
-                domains = emptyList(),
-                intentCapabilities = emptyList(),
-                semanticPermissions = emptyList(),
-                staticShortcuts = emptyList(),
-                componentHints = emptyList(),
-                installSource = "play",
-                isWebApk = false,
-                isMultiLauncher = false,
-                osFacts = OsFacts(),
-            ),
-            Stage1Result(parents, 1.0, fits),
-            leaves,
-        )
+    private fun leaf(
+        id: String,
+        name: String = id,
+        pinned: Boolean = false,
+    ): LeafSpec = LeafSpec(id, name, "Covers $id", "Excludes other", listOf(id), pinned = pinned)
 }

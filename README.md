@@ -32,14 +32,14 @@ App Library sorts your apps into folders you can pin as home-screen widgets. It'
 ## Get started
 
 1. Open the APK shared with you and follow Android's sideloading prompts. There's no Play Store release. If you're building from source, you can also run `./gradlew :app:installDebug`.
-2. In App Library **Settings**, choose a provider, enter your credentials (including your account ID for Cloudflare), test the connection, and save. Grant Usage access if you want most-used apps first; otherwise widgets use A–Z order for categories.
+2. Follow the **Permissions & setup** checklist on the welcome screen (or in **Settings**) to connect a decision provider, allow Usage access (for most-used-first widget ordering instead of A–Z), allow notifications (for background sort progress), and check or download Gemini Nano if you want on-device **Refine with text**.
 3. Use **Edit ontology** to review or change the category rules, then tap **Sort my apps**. You can leave the app while it sorts. Your chosen provider receives profiles built from installed app metadata. Tap an app in a folder's contents to inspect its sort trace.
 4. Use **Refine** to describe changes to automatic folders, or **New folder** to create a category that can overlap them. Review the preview before applying.
 5. Pin automatic folders, your own folders, or **Recently Added** using **Add to Home** or the launcher widget picker. Change a widget's look or category in **Widget settings**. Widgets are resizable; the last slot opens the full folder.
 
 ## How it works
 
-The cloud model scores app profiles against the ontology; local code turns those scores into folders and saves the placement evidence. Widgets read the saved library and rank category shortcuts by the last 14 days of use, without calling the model. New installs get a category the next time you open the app. App Library leaves search, suggestions, hidden apps, and the A–Z app drawer to your launcher.
+The cloud model scores app profiles against the ontology; local code turns those scores into folders and saves the placement evidence. Widgets read the saved library and rank category shortcuts per launcher activity by recent launch frequency and usage, without calling the model. New installs get a category the next time you open the app. App Library leaves search, suggestions, hidden apps, and the A–Z app drawer to your launcher.
 
 ## Development
 

@@ -40,6 +40,7 @@ import dev.eggmasonvalue.applibrary.apps.App
 import dev.eggmasonvalue.applibrary.apps.Icons
 import dev.eggmasonvalue.applibrary.apps.installedApps
 import dev.eggmasonvalue.applibrary.apps.launch
+import dev.eggmasonvalue.applibrary.apps.recordAppLaunch
 import dev.eggmasonvalue.applibrary.widget.Section
 import dev.eggmasonvalue.applibrary.widget.Widgets
 import kotlinx.coroutines.Dispatchers
@@ -81,7 +82,14 @@ class FolderActivity : ComponentActivity() {
         val heightDp = HEADER_DP + min(MAX_ROWS, rows) * ROW_DP + BOTTOM_DP
         val scheme = colorScheme(resources.configuration.isNightModeActive)
         setContent {
-            AppTheme { Folder(section.title, apps, t0) { launch(it).also { finish() } } }
+            AppTheme {
+                Folder(section.title, apps, t0) { app ->
+                    recordAppLaunch(app.key)
+                    if (id != AppWidgetManager.INVALID_APPWIDGET_ID) Widgets.draw(this, intArrayOf(id))
+                    launch(app)
+                    finish()
+                }
+            }
         }
         // A floating window resets its size, and blur needs the decor view: configure after setContent.
         window.apply {

@@ -28,7 +28,7 @@ class OntologyStore(
     private fun loadOrInitialize(): Ontology =
         runCatching { Ontology.fromJson(file.readText()) }
             .getOrNull()
-            ?.takeIf { it.validate().isEmpty() }
+            ?.takeIf { it.validate().isEmpty() && !DefaultOntology.isUnmodifiedV1(it) }
             ?: DefaultOntology.create().also { file.replaceWithJson(it.toJson()) }
 }
 
