@@ -20,8 +20,9 @@ import androidx.compose.remote.creation.profile.Profile
 import dev.eggmasonvalue.applibrary.appLibrary
 import dev.eggmasonvalue.applibrary.apps.App
 import dev.eggmasonvalue.applibrary.apps.Icons
+import dev.eggmasonvalue.applibrary.apps.hasUsageAccess
 import dev.eggmasonvalue.applibrary.apps.installedApps
-import dev.eggmasonvalue.applibrary.apps.usageByPackage
+import dev.eggmasonvalue.applibrary.apps.usageScores
 import dev.eggmasonvalue.applibrary.library.Library
 import dev.eggmasonvalue.applibrary.ui.ConfigureActivity
 import dev.eggmasonvalue.applibrary.ui.FolderActivity
@@ -194,7 +195,7 @@ object Widgets {
 
     private class World(
         val installed: List<App>,
-        val usage: Map<String, Long>,
+        val usage: Map<String, Double>,
         val library: Library?,
     )
 
@@ -205,7 +206,10 @@ object Widgets {
         if (ids.isEmpty()) return
         val world =
             withContext(Dispatchers.IO) {
-                World(context.installedApps(), context.usageByPackage(), context.appLibrary.store.state.value)
+                val installed = context.installedApps()
+                val usage = context.usageScores(installed)
+                Log.i(TAG, "widgets draw: ${ids.size} ids, usageAccess=${context.hasUsageAccess()}, scored=${usage.size}")
+                World(installed, usage, context.appLibrary.store.state.value)
             }
         ids.forEach { id ->
             runCatching { drawOne(context, world, id) }.onFailure { Log.e(TAG, "widget $id draw failed", it) }

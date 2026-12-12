@@ -14,7 +14,7 @@ sealed class Section(
     val title: String,
     val apps: List<App>,
 ) {
-    abstract fun tiles(usage: Map<String, Long>): List<App>
+    abstract fun tiles(usage: Map<String, Double>): List<App>
 
     abstract val panel: List<App>
 
@@ -22,7 +22,7 @@ sealed class Section(
         title: String,
         apps: List<App>,
     ) : Section(title, apps) {
-        override fun tiles(usage: Map<String, Long>) = apps.byUsage(usage)
+        override fun tiles(usage: Map<String, Double>) = apps.byUsage(usage)
 
         override val panel get() = apps.sortedWith(byLabel)
     }
@@ -30,7 +30,7 @@ sealed class Section(
     class Recent(
         apps: List<App>,
     ) : Section("Recently added", apps) {
-        override fun tiles(usage: Map<String, Long>) = panel
+        override fun tiles(usage: Map<String, Double>) = panel
 
         override val panel get() = apps.sortedByDescending { it.installedAt }
     }

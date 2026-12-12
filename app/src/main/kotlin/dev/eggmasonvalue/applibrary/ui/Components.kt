@@ -25,8 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
@@ -66,7 +64,6 @@ import androidx.compose.ui.unit.dp
 import dev.eggmasonvalue.applibrary.R
 import dev.eggmasonvalue.applibrary.apps.App
 import dev.eggmasonvalue.applibrary.apps.Icons
-import dev.eggmasonvalue.applibrary.apps.usageAccessSettings
 import dev.eggmasonvalue.applibrary.widget.Look
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -273,27 +270,5 @@ fun AppIcon(
         Image(b.asImageBitmap(), description, Modifier.size(size))
     } else {
         Box(Modifier.size(size).background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape))
-    }
-}
-
-@Composable
-fun UsageAccessCard(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = PanelShape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-    ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Put your most-used apps first", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "Widgets order each category by how much you use its apps. That needs Usage access; " +
-                    "until then they go A to Z.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Button(onClick = { context.startActivity(context.usageAccessSettings()) }, shapes = ButtonDefaults.shapes()) {
-                Text("Allow Usage access")
-            }
-        }
     }
 }

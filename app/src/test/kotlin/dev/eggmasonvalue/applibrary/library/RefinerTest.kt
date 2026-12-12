@@ -335,7 +335,8 @@ class RefinerTest {
             val answers =
                 questions.mapValues { (_, question) ->
                     val index = Regex("apps\\[(\\d+)]").find(question.instructions)!!.groupValues[1].toInt()
-                    val key = apps.getJSONObject(index).getString("key")
+                    val appJson = apps.getJSONObject(index)
+                    val key = appJson.optString("key").ifEmpty { "${appJson.getString("packageName")}/.Main" }
                     seen += key
                     answer(key, question)
                 }

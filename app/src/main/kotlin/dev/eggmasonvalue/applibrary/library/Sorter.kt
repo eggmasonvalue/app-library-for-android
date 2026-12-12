@@ -192,7 +192,12 @@ internal suspend fun runFullSort(
 ): FullSortResult {
     val domains = ontology.enabledDomains()
     require(domains.isNotEmpty()) { "Enable at least one domain in the ontology." }
-    val domainDefinitions = domains.associate { it.id to definition(it.name, it.what, it.notFor, it.examples) }
+    val domainDefinitions =
+        domains.associate { domain ->
+            val leaves = domain.enabledLeaves()
+            val subcategories = if (leaves.size > 1) leaves.map { "${it.name}: ${it.what}" } else emptyList()
+            domain.id to definition(domain.name, domain.what, domain.notFor, domain.examples, subcategories)
+        }
     val stage1Requests =
         profiles.chunked(client.batchSize).map { batch ->
             companionBatch(batch, "domains", domainDefinitions, "domain", "fits", includeChoice = domains.size > 1)
@@ -266,10 +271,10 @@ private fun selectedDomains(
     return buildList {
         add(ranked.first())
         ranked.getOrNull(1)?.let {
-            if (uncertain || result.confidence < 0.75 || (result.probabilities[it] ?: 0.0) >= 0.25) add(it)
+            if (uncertain || result.confidence < 0.75 || (result.probabilities[it] ?: 0.0) >= 0.20) add(it)
         }
         ranked.getOrNull(2)?.let {
-            if (uncertain && (result.probabilities[it] ?: 0.0) >= 0.15) add(it)
+            if ((uncertain || result.confidence < 0.60) && (result.probabilities[it] ?: 0.0) >= 0.12) add(it)
         }
     }
 }
@@ -350,12 +355,14 @@ private fun definition(
     what: String,
     notFor: String,
     examples: List<String>,
+    subcategories: List<String> = emptyList(),
 ): JSONObject =
     JSONObject()
         .put("name", name)
         .put("what", what)
         .put("not_for", notFor)
         .put("examples", JSONArray(examples))
+        .apply { if (subcategories.isNotEmpty()) put("subcategories", JSONArray(subcategories)) }
 
 private fun Ontology.categoryDefinition(name: String): JSONObject {
     for (domain in domains) {
@@ -389,24 +396,28 @@ private fun companionBatch(
     if (domain != null) {
         state.put("domain", JSONObject().put("id", domain.id).put("name", domain.name).put("what", domain.what))
     }
-    val criteria =
-        definitions.mapValues { (id, entry) ->
-            val pointer = if (optionsKey == "categories") "$optionsKey[${JSONObject.quote(id)}]" else "$optionsKey.$id"
-            "${entry.getString("name")} — see `$pointer`"
+    val criteria = definitions.mapValues { (_, entry) -> entry.getString("name") }
+    val scopeNote = if (optionsKey == "domains") " (including its `subcategories`)" else ""
+    val itemNoun =
+        when (choiceSuffix) {
+            "leaf" -> "subcategory"
+            else -> choiceSuffix
         }
     val questions =
         buildMap {
             for (i in apps.indices) {
                 val app = "`apps[$i]`"
                 if (includeChoice) {
-                    put("a${i}_$choiceSuffix", Question.Choice("Which $choiceSuffix in `$optionsKey` best fits $app?", criteria))
+                    put(
+                        "a${i}_$choiceSuffix",
+                        Question.Choice("Which $itemNoun defined in `$optionsKey`$scopeNote best fits $app?", criteria),
+                    )
                 }
                 put(
                     "a${i}_$fitSuffix",
                     Question.Noul(
-                        "Does $app belong to any $choiceSuffix listed in `$optionsKey`?",
-                        "The app's primary purpose matches an option defined in `$optionsKey`, respecting its exclusions, " +
-                            "including system tools, utilities, or niche apps covered by any option.",
+                        "Does $app fit any $itemNoun defined in `$optionsKey`$scopeNote?",
+                        "The app's primary purpose matches an option defined in `$optionsKey`.",
                         "None of the options in `$optionsKey` covers what this app does.",
                     ),
                 )

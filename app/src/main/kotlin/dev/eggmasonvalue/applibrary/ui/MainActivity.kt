@@ -90,7 +90,7 @@ import dev.eggmasonvalue.applibrary.apps.App
 import dev.eggmasonvalue.applibrary.apps.Icons
 import dev.eggmasonvalue.applibrary.apps.hasUsageAccess
 import dev.eggmasonvalue.applibrary.apps.installedApps
-import dev.eggmasonvalue.applibrary.apps.usageByPackage
+import dev.eggmasonvalue.applibrary.apps.usageScores
 import dev.eggmasonvalue.applibrary.library.Library
 import dev.eggmasonvalue.applibrary.library.RefineMode
 import dev.eggmasonvalue.applibrary.library.Sorter
@@ -106,16 +106,24 @@ import kotlin.math.roundToInt
 /** The library and its editors; the application owns any background sort. */
 class MainActivity : ComponentActivity() {
     private var usageAccess by mutableStateOf(false)
+    private var notificationsAllowed by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { AppTheme { Surface(Modifier.fillMaxSize()) { AppLibraryScreen(usageAccess) } } }
+        setContent {
+            AppTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    AppLibraryScreen(usageAccess, notificationsAllowed) { notificationsAllowed = it }
+                }
+            }
+        }
     }
 
     override fun onResume() {
         super.onResume()
         usageAccess = hasUsageAccess()
+        notificationsAllowed = hasNotificationPermission()
         appLibrary.sorter.placeNew()
         Widgets.draw(this)
         // Fill the panel's icon cache so the folder panel opens with its icons.
@@ -127,7 +135,11 @@ class MainActivity : ComponentActivity() {
 private enum class Destination { HOME, SETTINGS, ONTOLOGY }
 
 @Composable
-private fun AppLibraryScreen(usageAccess: Boolean) {
+private fun AppLibraryScreen(
+    usageAccess: Boolean,
+    notificationsAllowed: Boolean,
+    onNotificationsChanged: (Boolean) -> Unit,
+) {
     val app = LocalContext.current.appLibrary
     val library by app.store.state.collectAsState()
     val sort by app.sorter.state.collectAsState()
@@ -174,6 +186,8 @@ private fun AppLibraryScreen(usageAccess: Boolean) {
                                 lib,
                                 sort,
                                 usageAccess,
+                                notificationsAllowed,
+                                onNotificationsChanged = onNotificationsChanged,
                                 refining = refining.takeIf { destination == Destination.HOME },
                                 onRefine = { refining = it },
                                 onRefineSettings = { request ->
@@ -194,6 +208,8 @@ private fun AppLibraryScreen(usageAccess: Boolean) {
                             WelcomeScreen(
                                 configured = settings.isConfigured(),
                                 usageAccess = usageAccess,
+                                notificationsAllowed = notificationsAllowed,
+                                onNotificationsChanged = onNotificationsChanged,
                                 failure = failed,
                                 onSettings = onSettings,
                                 onOntology = onOntology,
@@ -208,6 +224,9 @@ private fun AppLibraryScreen(usageAccess: Boolean) {
                     SettingsScreen(
                         store = app.settingsStore,
                         pendingSort = pendingSort,
+                        usageAccess = usageAccess,
+                        notificationsAllowed = notificationsAllowed,
+                        onNotificationsChanged = onNotificationsChanged,
                         onBack = ::returnHome,
                         onSaved = {
                             val shouldSort = pendingSort
@@ -243,6 +262,8 @@ private fun AppLibraryScreen(usageAccess: Boolean) {
 private fun WelcomeScreen(
     configured: Boolean,
     usageAccess: Boolean,
+    notificationsAllowed: Boolean,
+    onNotificationsChanged: (Boolean) -> Unit,
     failure: Sorter.State.Failed?,
     onSettings: () -> Unit,
     onOntology: () -> Unit,
@@ -270,7 +291,7 @@ private fun WelcomeScreen(
                 ) {
                     Symbol(R.drawable.ic_widgets, modifier = Modifier.padding(18.dp).size(36.dp))
                 }
-                if (configured) IconButton(onClick = onSettings) { Symbol(R.drawable.ic_settings, "Settings") }
+                IconButton(onClick = onSettings) { Symbol(R.drawable.ic_settings, "Settings") }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionLabel("App Library")
@@ -283,11 +304,13 @@ private fun WelcomeScreen(
                 )
             }
             if (failure != null) SortFailureCard(failure, onSettings, onDismissFailure)
-            if (!configured && failure?.needsSettings != true) {
-                NoticeCard("Connect a decision provider", "Add an API key to run your first sort.") {
-                    FilledTonalButton(onClick = onSettings, shapes = ButtonDefaults.shapes()) { Text("Set up API key") }
-                }
-            }
+            SetupChecklistSection(
+                usageAccess = usageAccess,
+                notificationsAllowed = notificationsAllowed,
+                onNotificationsChanged = onNotificationsChanged,
+                apiConfigured = configured,
+                onOpenSettings = onSettings,
+            )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = onOntology, modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
                     Symbol(R.drawable.ic_account_tree, modifier = Modifier.size(18.dp))
@@ -300,7 +323,6 @@ private fun WelcomeScreen(
                     contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MediumContainerHeight),
                 ) { Text("Sort my apps", style = MaterialTheme.typography.titleMedium) }
             }
-            if (!usageAccess) UsageAccessCard()
         }
     }
 }
@@ -385,7 +407,7 @@ private fun SortFailureCard(
 /** Installed apps and usage, loaded off the main thread whenever the library changes. */
 private class Loaded(
     val installed: List<App>,
-    val usage: Map<String, Long>,
+    val usage: Map<String, Double>,
 ) {
     val appsByKey = installed.associateBy(App::key)
 }
@@ -401,6 +423,8 @@ private fun LibraryScreen(
     library: Library,
     sort: Sorter.State,
     usageAccess: Boolean,
+    notificationsAllowed: Boolean,
+    onNotificationsChanged: (Boolean) -> Unit,
     refining: RefineRequest?,
     onRefine: (RefineRequest?) -> Unit,
     onRefineSettings: (RefineRequest) -> Unit,
@@ -411,7 +435,11 @@ private fun LibraryScreen(
     val context = LocalContext.current
     val app = context.appLibrary
     val loaded by produceState<Loaded?>(null, library, usageAccess) {
-        value = withContext(Dispatchers.IO) { Loaded(context.installedApps(), context.usageByPackage()) }
+        value =
+            withContext(Dispatchers.IO) {
+                val installed = context.installedApps()
+                Loaded(installed, context.usageScores(installed))
+            }
     }
     val data = loaded
     val recent = remember(data) { data?.let { FolderCard("recent", Section.recent(it.installed)) } }
@@ -501,7 +529,11 @@ private fun LibraryScreen(
                     is Sorter.State.Failed -> item("sort-failed") { SortFailureCard(sort, onSettings, app.sorter::dismissFailure) }
                     Sorter.State.Idle -> Unit
                 }
-                if (!usageAccess) item("usage-access") { UsageAccessCard() }
+                if (!usageAccess || !notificationsAllowed) {
+                    item("setup-permissions") {
+                        LibraryPermissionsBanner(usageAccess, notificationsAllowed, onNotificationsChanged)
+                    }
+                }
                 if (data == null || recent == null) {
                     item("loading") {
                         Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
@@ -641,7 +673,7 @@ private fun LibraryActions(
 @Composable
 private fun SectionCard(
     folder: FolderCard,
-    usage: Map<String, Long>,
+    usage: Map<String, Double>,
     onInspect: () -> Unit,
     onRefresh: (() -> Unit)? = null,
     onAdd: () -> Unit,

@@ -78,6 +78,9 @@ private data class TestResult(
 internal fun SettingsScreen(
     store: SettingsStore,
     pendingSort: Boolean,
+    usageAccess: Boolean,
+    notificationsAllowed: Boolean,
+    onNotificationsChanged: (Boolean) -> Unit,
     onBack: () -> Unit,
     onSaved: () -> Unit,
 ) {
@@ -263,6 +266,11 @@ internal fun SettingsScreen(
                         )
                     }
                 }
+                SetupChecklistSection(
+                    usageAccess = usageAccess,
+                    notificationsAllowed = notificationsAllowed,
+                    onNotificationsChanged = onNotificationsChanged,
+                )
                 NoticeCard(
                     "Quota tip",
                     if (isGemini) {
