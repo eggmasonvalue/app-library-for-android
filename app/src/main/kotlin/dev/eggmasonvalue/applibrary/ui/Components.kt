@@ -59,7 +59,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.eggmasonvalue.applibrary.R
@@ -204,7 +203,7 @@ internal fun <T> ConnectedChoiceRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val horizontalPadding = 4.dp
+    val horizontalPadding = 8.dp
     ButtonGroup(
         modifier = modifier.selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
@@ -235,15 +234,7 @@ internal fun <T> ConnectedChoiceRow(
                                 options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
                                 else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                             },
-                    ) {
-                        Text(
-                            optionLabel,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    ) { Text(optionLabel, textAlign = TextAlign.Center) }
                 },
                 menuContent = { menu ->
                     DropdownMenuItem(
