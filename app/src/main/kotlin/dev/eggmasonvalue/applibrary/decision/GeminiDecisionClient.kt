@@ -2,7 +2,7 @@ package dev.eggmasonvalue.applibrary.decision
 
 import org.json.JSONObject
 
-private const val GEMINI_MODEL = "gemini-decision-1"
+private const val GEMINI_MODEL = "gemini-decision-2"
 private const val GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions"
 
 class GeminiDecisionClient(

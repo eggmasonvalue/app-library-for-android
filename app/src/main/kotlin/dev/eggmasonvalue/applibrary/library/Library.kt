@@ -55,6 +55,26 @@ data class Library(
                     .filter { it.apps.isNotEmpty() || it.query != null },
         )
 
+    /** Renames an existing user folder, rejecting blank or colliding names. */
+    fun renameUserCategory(
+        from: String,
+        to: String,
+    ): Library {
+        val existing = requireNotNull(userCategories.find { it.name == from }) { "No folder named '$from'." }
+        val trimmed = to.trim()
+        require(trimmed.isNotEmpty()) { "Enter a folder name." }
+        require(allCategories.none { it.name != existing.name && it.name.equals(trimmed, ignoreCase = true) }) {
+            "A folder named '$trimmed' already exists."
+        }
+        return copy(userCategories = userCategories.map { if (it.name == existing.name) it.copy(name = trimmed) else it })
+    }
+
+    /** Removes a user folder without changing automatic categories. */
+    fun deleteUserCategory(name: String): Library {
+        require(userCategories.any { it.name == name }) { "No folder named '$name'." }
+        return copy(userCategories = userCategories.filterNot { it.name == name })
+    }
+
     fun toJson(): String =
         JSONObject()
             .put("sortedAt", sortedAt)

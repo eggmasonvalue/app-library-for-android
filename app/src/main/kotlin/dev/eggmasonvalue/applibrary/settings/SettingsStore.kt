@@ -21,20 +21,25 @@ enum class Provider(
     val id: String,
     val label: String,
 ) {
-    GEMINI_DECISION_1("gemini-decision-1", "Gemini Decision 1"),
+    GEMINI_DECISION_2("gemini-decision-2", "Gemini Decision 2"),
     CLOUDFLARE_CLEF("clef", "Cloudflare Clef (27B)"),
     CLOUDFLARE_CLEF_FLASH("clef-flash", "Cloudflare Clef-Flash (9B)"),
 }
 
+// Settings written before the Decision 2 migration stored "gemini-decision-1".
+internal fun parseProvider(storedId: String?): Provider =
+    Provider.entries.find { it.id == storedId }
+        ?: if (storedId == "gemini-decision-1") Provider.GEMINI_DECISION_2 else Provider.GEMINI_DECISION_2
+
 data class Settings(
-    val provider: Provider = Provider.GEMINI_DECISION_1,
+    val provider: Provider = Provider.GEMINI_DECISION_2,
     val geminiApiKey: String = "",
     val cloudflareAccountId: String = "",
     val cloudflareApiToken: String = "",
 ) {
     fun isConfigured(p: Provider = provider): Boolean =
         when (p) {
-            Provider.GEMINI_DECISION_1 -> {
+            Provider.GEMINI_DECISION_2 -> {
                 geminiApiKey.isNotBlank()
             }
 
@@ -78,9 +83,8 @@ class SettingsStore(
         if (!file.exists()) return Settings()
         return try {
             val json = JSONObject(file.readText())
-            val provider = Provider.entries.find { it.id == json.optString("provider") }
             Settings(
-                provider = provider ?: Provider.GEMINI_DECISION_1,
+                provider = parseProvider(json.optString("provider")),
                 geminiApiKey = decrypt(json.optString("geminiApiKey")),
                 cloudflareAccountId = json.optString("cloudflareAccountId"),
                 cloudflareApiToken = decrypt(json.optString("cloudflareApiToken")),

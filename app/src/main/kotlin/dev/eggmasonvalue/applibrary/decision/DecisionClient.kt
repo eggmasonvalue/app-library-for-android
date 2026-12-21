@@ -84,7 +84,7 @@ interface DecisionClient {
     companion object {
         fun forSettings(settings: Settings): DecisionClient =
             when (settings.provider) {
-                Provider.GEMINI_DECISION_1 -> {
+                Provider.GEMINI_DECISION_2 -> {
                     GeminiDecisionClient(settings.geminiApiKey.trim())
                 }
 
