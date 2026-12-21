@@ -79,6 +79,15 @@ data class CandidateApp(
 
 enum class RefineMode { REFINE, CREATE_CATEGORY }
 
+data class RefineProgress(
+    val step: String,
+    val done: Int = 0,
+    val total: Int = 0,
+    val doneBatches: Int = 0,
+    val totalBatches: Int = 0,
+    val detail: String? = null,
+)
+
 data class RefinePreview(
     val prompt: String,
     val mode: RefineMode,
@@ -316,11 +325,11 @@ class Refiner(
     suspend fun preview(
         prompt: String,
         mode: RefineMode,
-        onStatus: ((String) -> Unit)? = null,
+        onStatus: ((RefineProgress) -> Unit)? = null,
     ): RefinePreview {
         require(prompt.isNotBlank()) { "Enter a library instruction." }
         val library = currentLibrary()
-        onStatus?.invoke("Interpreting your request…")
+        onStatus?.invoke(RefineProgress("Interpreting your request…"))
         val ops = parser.parse(prompt, mode, library.categories.map { it.name }, library.userCategories.map { it.name })
         require(ops.isNotEmpty()) { "Couldn't interpret that library edit." }
         return previewOps(prompt, mode, ops, library, onStatus)
@@ -329,7 +338,7 @@ class Refiner(
     suspend fun previewCreateUserCategory(
         name: String,
         query: String,
-        onStatus: ((String) -> Unit)? = null,
+        onStatus: ((RefineProgress) -> Unit)? = null,
     ): RefinePreview {
         val trimmedName = name.trim()
         val trimmedQuery = query.trim()
@@ -344,7 +353,7 @@ class Refiner(
     suspend fun previewEditUserCategoryQuery(
         categoryName: String,
         newQuery: String,
-        onStatus: ((String) -> Unit)? = null,
+        onStatus: ((RefineProgress) -> Unit)? = null,
     ): RefinePreview {
         val trimmedQuery = newQuery.trim()
         require(trimmedQuery.isNotEmpty()) { "Describe what belongs in this folder." }
@@ -356,7 +365,7 @@ class Refiner(
 
     suspend fun previewRefreshUserCategory(
         categoryName: String,
-        onStatus: ((String) -> Unit)? = null,
+        onStatus: ((RefineProgress) -> Unit)? = null,
     ): RefinePreview {
         val library = currentLibrary()
         val category = requireNotNull(library.userCategory(categoryName)) { "No folder named '$categoryName'." }
@@ -384,7 +393,7 @@ class Refiner(
         mode: RefineMode,
         ops: List<RefineOp>,
         library: Library,
-        onStatus: ((String) -> Unit)?,
+        onStatus: ((RefineProgress) -> Unit)?,
     ): RefinePreview {
         val settings = settingsStore.state.value
         val ontology = ontologyStore.state.value
@@ -395,7 +404,7 @@ class Refiner(
             }
         val profiles =
             if (needsProfiles) {
-                onStatus?.invoke("Inspecting installed apps…")
+                onStatus?.invoke(RefineProgress("Inspecting installed apps…"))
                 withContext(Dispatchers.IO) { inspector.inspectAll(context.installedApps()) }
             } else {
                 emptyList()
@@ -415,7 +424,7 @@ internal suspend fun executeOps(
     profiles: List<AppProfile>,
     ontology: Ontology,
     clientProvider: () -> DecisionClient,
-    onStatus: ((String) -> Unit)? = null,
+    onStatus: ((RefineProgress) -> Unit)? = null,
 ): RefinePreview {
     val execution = RefineExecution(library, profiles, ontology, clientProvider, onStatus)
     ops.forEach { execution.execute(it) }
@@ -429,7 +438,7 @@ private class RefineExecution(
     private val profiles: List<AppProfile>,
     private val ontology: Ontology,
     clientProvider: () -> DecisionClient,
-    private val onStatus: ((String) -> Unit)?,
+    private val onStatus: ((RefineProgress) -> Unit)?,
 ) {
     private var library = base
     private val profilesByKey = profiles.associateBy { it.key }
@@ -763,11 +772,31 @@ private class RefineExecution(
         if (keys.isEmpty()) return emptyList()
         val provider = client.value
         val batchSize = minOf(provider.recommendedBatchSize, provider.maxQuestionsPerRequest / questionsPerApp).coerceAtLeast(1)
-        onStatus?.invoke("Matching ${appCount(keys.size)}…")
+        val batches = keys.chunked(batchSize)
+        val totalApps = keys.size
+        val totalBatches = batches.size
+        val lock = Any()
+        val details = mutableMapOf<Int, String>()
+        var doneApps = 0
+        var doneBatches = 0
+
+        fun emit() {
+            onStatus?.invoke(
+                RefineProgress(
+                    step = "Matching ${appCount(totalApps)}",
+                    done = doneApps,
+                    total = totalApps,
+                    doneBatches = doneBatches,
+                    totalBatches = totalBatches,
+                    detail = details.values.lastOrNull(),
+                ),
+            )
+        }
+
+        emit()
         return coroutineScope {
-            keys
-                .chunked(batchSize)
-                .map { batch ->
+            batches
+                .mapIndexed { batchIndex, batch ->
                     async(Dispatchers.IO) {
                         permits.withPermit {
                             val state = JSONObject().put("apps", JSONArray(batch.map(::profileJson)))
@@ -776,8 +805,21 @@ private class RefineExecution(
                                 items
                                     .chunked(provider.maxQuestionsPerRequest)
                                     .flatMap { request ->
-                                        provider.decide(state, request.toMap()).answers.entries
+                                        provider
+                                            .decide(state, request.toMap()) { detail ->
+                                                synchronized(lock) {
+                                                    details[batchIndex] = detail
+                                                    emit()
+                                                }
+                                            }.answers
+                                            .entries
                                     }.associate { it.toPair() }
+                            synchronized(lock) {
+                                details.remove(batchIndex)
+                                doneApps += batch.size
+                                doneBatches++
+                                emit()
+                            }
                             batch.mapIndexed { i, key -> key to List(questionsPerApp) { j -> answers.getValue("q_${i}_$j") } }
                         }
                     }

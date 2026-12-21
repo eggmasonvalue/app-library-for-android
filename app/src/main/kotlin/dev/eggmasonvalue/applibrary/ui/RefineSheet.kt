@@ -22,10 +22,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +59,7 @@ import dev.eggmasonvalue.applibrary.library.CandidateApp
 import dev.eggmasonvalue.applibrary.library.Library
 import dev.eggmasonvalue.applibrary.library.RefineMode
 import dev.eggmasonvalue.applibrary.library.RefinePreview
+import dev.eggmasonvalue.applibrary.library.RefineProgress
 import dev.eggmasonvalue.applibrary.library.Refiner
 import dev.eggmasonvalue.applibrary.library.Sorter
 import dev.eggmasonvalue.applibrary.settings.SettingsStore
@@ -119,7 +120,7 @@ internal fun RefineSheet(
     var folderName by remember(request) { mutableStateOf(form?.folderName.orEmpty()) }
     var prompt by remember(request) { mutableStateOf(form?.text ?: editPrompt?.query ?: refresh?.query.orEmpty()) }
     var previewing by remember(request) { mutableStateOf(refresh != null) }
-    var status by remember { mutableStateOf("Preparing your preview…") }
+    var status by remember { mutableStateOf(RefineProgress("Preparing your preview…")) }
     var preview by remember { mutableStateOf<RefinePreview?>(null) }
     var issue by remember { mutableStateOf<PreviewIssue?>(null) }
     var applying by remember { mutableStateOf(false) }
@@ -130,7 +131,7 @@ internal fun RefineSheet(
 
     fun startPreview() {
         focus.clearFocus()
-        status = "Preparing your preview…"
+        status = RefineProgress("Preparing your preview…")
         issue = null
         previewing = true
     }
@@ -268,7 +269,7 @@ private fun RefineInput(
     folderName: String,
     prompt: String,
     suggestions: List<Pair<String, String>>,
-    progress: String?,
+    progress: RefineProgress?,
     issue: PreviewIssue?,
     onMode: (RefineMode) -> Unit,
     onFolderName: (String) -> Unit,
@@ -422,13 +423,41 @@ private fun RefineInput(
             }
         }
         if (progress != null) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                ContainedLoadingIndicator(Modifier.size(40.dp))
-                Text(progress, style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(progress.step, style = MaterialTheme.typography.titleSmall)
+                    if (progress.total > 0) {
+                        val batchSuffix =
+                            if (progress.totalBatches > 1) {
+                                " · ${progress.doneBatches}/${progress.totalBatches} batches"
+                            } else {
+                                ""
+                            }
+                        Text(
+                            "${progress.done} of ${progress.total} apps$batchSuffix",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (progress.total > 0 && progress.done > 0) {
+                    LinearWavyProgressIndicator(
+                        progress = { (progress.done.toFloat() / progress.total).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                progress.detail?.let { detail ->
+                    Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
         SheetActionFooter {
