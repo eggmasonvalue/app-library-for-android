@@ -98,7 +98,7 @@ internal fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val isGemini = draft.provider == Provider.GEMINI_DECISION_1
+    val isGemini = draft.provider == Provider.GEMINI_DECISION_2
     val configured = draft.isConfigured()
 
     LaunchedEffect(testing, draft) {

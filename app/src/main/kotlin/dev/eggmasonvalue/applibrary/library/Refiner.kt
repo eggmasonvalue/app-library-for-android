@@ -15,6 +15,7 @@ import dev.eggmasonvalue.applibrary.decision.DecisionClient
 import dev.eggmasonvalue.applibrary.decision.Question
 import dev.eggmasonvalue.applibrary.settings.Settings
 import dev.eggmasonvalue.applibrary.settings.SettingsStore
+import dev.eggmasonvalue.applibrary.widget.Widgets
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -325,6 +326,34 @@ class Refiner(
         return previewOps(prompt, mode, ops, library, onStatus)
     }
 
+    suspend fun previewCreateUserCategory(
+        name: String,
+        query: String,
+        onStatus: ((String) -> Unit)? = null,
+    ): RefinePreview {
+        val trimmedName = name.trim()
+        val trimmedQuery = query.trim()
+        require(trimmedName.isNotEmpty()) { "Enter a folder name." }
+        require(trimmedQuery.isNotEmpty()) { "Describe what belongs in this folder." }
+        val library = currentLibrary()
+        require(!library.hasCategoryNameIgnoreCase(trimmedName)) { "A folder named '$trimmedName' already exists." }
+        val op = RefineOp.SelectByCriteria(trimmedQuery, trimmedName, createIfMissing = true, exclusiveMove = false)
+        return previewOps(trimmedQuery, RefineMode.CREATE_CATEGORY, listOf(op), library, onStatus)
+    }
+
+    suspend fun previewEditUserCategoryQuery(
+        categoryName: String,
+        newQuery: String,
+        onStatus: ((String) -> Unit)? = null,
+    ): RefinePreview {
+        val trimmedQuery = newQuery.trim()
+        require(trimmedQuery.isNotEmpty()) { "Describe what belongs in this folder." }
+        val library = currentLibrary()
+        val category = requireNotNull(library.userCategory(categoryName)) { "No folder named '$categoryName'." }
+        val op = RefineOp.SelectByCriteria(trimmedQuery, category.name, createIfMissing = false, exclusiveMove = false)
+        return previewOps(trimmedQuery, RefineMode.CREATE_CATEGORY, listOf(op), library, onStatus)
+    }
+
     suspend fun previewRefreshUserCategory(
         categoryName: String,
         onStatus: ((String) -> Unit)? = null,
@@ -332,8 +361,7 @@ class Refiner(
         val library = currentLibrary()
         val category = requireNotNull(library.userCategory(categoryName)) { "No folder named '$categoryName'." }
         val query = requireNotNull(category.query?.takeIf { it.isNotBlank() }) { "This folder has no saved selection query." }
-        val op = RefineOp.SelectByCriteria(query, category.name, createIfMissing = false, exclusiveMove = false)
-        return previewOps(query, RefineMode.CREATE_CATEGORY, listOf(op), library, onStatus)
+        return previewEditUserCategoryQuery(category.name, query, onStatus)
     }
 
     fun commit(
@@ -345,6 +373,7 @@ class Refiner(
             val diff = checkNotNull(preview.diff)
             require(current == diff.base) { "The library changed; generate a new preview." }
             val updated = if (selectedMoves == null) preview.proposedLibrary else diff.apply(current) { it in selectedMoves }
+            preview.renamedCategories.forEach { (from, to) -> Widgets.rebindCategory(context, from, to) }
             updated.also(store::save)
         }
 

@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -40,6 +41,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -52,6 +55,7 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -80,6 +84,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -467,6 +472,8 @@ private fun LibraryScreen(
         }
     var inspecting by remember { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf<Section?>(null) }
+    var renamingFolder by remember { mutableStateOf<String?>(null) }
+    var deletingFolder by remember { mutableStateOf<String?>(null) }
     var confirmResort by remember { mutableStateOf(false) }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val listState = rememberLazyListState()
@@ -553,6 +560,11 @@ private fun LibraryScreen(
                                     folder.prompt?.let { query ->
                                         { onRefine(RefineRequest.Refresh(folder.section.title, query)) }
                                     },
+                                onRename = { renamingFolder = folder.section.title },
+                                onEditPrompt = {
+                                    onRefine(RefineRequest.EditPrompt(folder.section.title, folder.prompt.orEmpty()))
+                                },
+                                onDelete = { deletingFolder = folder.section.title },
                                 onAdd = { adding = folder.section },
                             )
                         }
@@ -569,6 +581,30 @@ private fun LibraryScreen(
         }
     }
     adding?.let { AddDialog(it) { adding = null } }
+    renamingFolder?.let { name ->
+        RenameFolderDialog(
+            currentName = name,
+            library = library,
+            onDismiss = { renamingFolder = null },
+            onConfirm = { newName ->
+                Widgets.rebindCategory(context, name, newName)
+                app.store.save(library.renameUserCategory(name, newName))
+                renamingFolder = null
+            },
+        )
+    }
+    deletingFolder?.let { name ->
+        val widgetCount = remember(name) { Widgets.widgetCount(context, name) }
+        DeleteFolderDialog(
+            folderName = name,
+            widgetCount = widgetCount,
+            onDismiss = { deletingFolder = null },
+            onConfirm = {
+                app.store.save(library.deleteUserCategory(name))
+                deletingFolder = null
+            },
+        )
+    }
     val inspected =
         if (inspecting ==
             recent?.key
@@ -676,12 +712,16 @@ private fun SectionCard(
     usage: Map<String, Double>,
     onInspect: () -> Unit,
     onRefresh: (() -> Unit)? = null,
+    onRename: (() -> Unit)? = null,
+    onEditPrompt: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
     onAdd: () -> Unit,
 ) {
     val section = folder.section
     val tiles = remember(section, usage) { section.tiles(usage).take(5) }
     val colors = MaterialTheme.colorScheme
     val container = if (section is Section.Recent || folder.prompt != null) colors.surfaceContainer else colors.surfaceContainerLow
+    var menuOpen by remember { mutableStateOf(false) }
     Card(
         onClick = onInspect,
         modifier = Modifier.fillMaxWidth(),
@@ -692,7 +732,44 @@ private fun SectionCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(section.title, style = MaterialTheme.typography.titleLargeEmphasized, modifier = Modifier.weight(1f))
                 StatusPill(appCount(section.apps.size))
-                Symbol(R.drawable.ic_chevron_right)
+                if (onRename != null || onEditPrompt != null || onDelete != null) {
+                    Box {
+                        IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(36.dp)) {
+                            Symbol(R.drawable.ic_more_vert, "Folder options")
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            onRename?.let { action ->
+                                DropdownMenuItem(
+                                    text = { Text("Rename") },
+                                    onClick = {
+                                        menuOpen = false
+                                        action()
+                                    },
+                                )
+                            }
+                            onEditPrompt?.let { action ->
+                                DropdownMenuItem(
+                                    text = { Text("Edit prompt") },
+                                    onClick = {
+                                        menuOpen = false
+                                        action()
+                                    },
+                                )
+                            }
+                            onDelete?.let { action ->
+                                DropdownMenuItem(
+                                    text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                                    onClick = {
+                                        menuOpen = false
+                                        action()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Symbol(R.drawable.ic_chevron_right)
+                }
             }
             folder.prompt?.let {
                 Text(
@@ -751,6 +828,75 @@ private fun AddDialog(
                 Widgets.pin(context, WidgetSpec(look, (section as? Section.Category)?.title))
                 onDismiss()
             }) { Text("Add") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun RenameFolderDialog(
+    currentName: String,
+    library: Library,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by rememberSaveable(currentName) { mutableStateOf(currentName) }
+    val trimmed = name.trim()
+    val duplicate =
+        trimmed.isNotEmpty() &&
+            !trimmed.equals(currentName, ignoreCase = true) &&
+            library.hasCategoryNameIgnoreCase(trimmed)
+    val canSave = trimmed.isNotEmpty() && trimmed != currentName && !duplicate
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename folder") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Folder name") },
+                shape = PanelShape,
+                singleLine = true,
+                isError = duplicate,
+                supportingText =
+                    if (duplicate) {
+                        { Text("A folder with this name already exists.") }
+                    } else {
+                        null
+                    },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(trimmed) }, enabled = canSave) { Text("Rename") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun DeleteFolderDialog(
+    folderName: String,
+    widgetCount: Int,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val widgetNote =
+        when (widgetCount) {
+            0 -> ""
+            1 -> " 1 home-screen widget uses this folder and will ask you to pick another."
+            else -> " $widgetCount home-screen widgets use this folder and will ask you to pick another."
+        }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete “$folderName”?") },
+        text = { Text("Apps stay in their automatic categories.$widgetNote") },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text("Delete") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

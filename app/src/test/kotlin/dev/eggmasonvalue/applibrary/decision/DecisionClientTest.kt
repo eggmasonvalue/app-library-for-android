@@ -29,7 +29,7 @@ class DecisionClientTest {
     @Test
     fun geminiRequestUsesStringInputAndTypedCriteria() {
         val request = buildGeminiRequest(state, questions)
-        assertEquals("gemini-decision-1", request.getString("model"))
+        assertEquals("gemini-decision-2", request.getString("model"))
         assertEquals(state.toString(), request.get("input"))
         assertFalse(request.has("state"))
         val encoded = request.getJSONObject("questions")
@@ -50,7 +50,7 @@ class DecisionClientTest {
     @Test
     fun geminiParsesLiveMixedResponse() {
         val result = parseGeminiResponse(JSONObject(GEMINI_RESPONSE), latencyMs = 427)
-        assertEquals("gemini-decision-1", result.model)
+        assertEquals("gemini-decision-2", result.model)
         assertEquals(245, result.inputTokens)
         assertEquals(427L, result.latencyMs)
         assertEquals(
@@ -71,6 +71,29 @@ class DecisionClientTest {
             ),
             result.answers,
         )
+    }
+
+    @Test
+    fun geminiAcceptsFullZeroToOneNoulRange() {
+        val response =
+            JSONObject(
+                """
+                {
+                  "answers": {
+                    "exact_zero": {"type":"noul","noul":0.0,"confidence":1.0},
+                    "exact_one": {"type":"noul","noul":1.0,"confidence":1.0},
+                    "near_zero": {"type":"noul","noul":0.004,"confidence":0.996},
+                    "near_one": {"type":"noul","noul":0.997,"confidence":0.997}
+                  },
+                  "usage": {"total_input_tokens": 50}
+                }
+                """.trimIndent(),
+            )
+        val parsed = parseGeminiResponse(response, latencyMs = 120)
+        assertEquals(Answer.NoulAnswer(0.0, 1.0), parsed.answers["exact_zero"])
+        assertEquals(Answer.NoulAnswer(1.0, 1.0), parsed.answers["exact_one"])
+        assertEquals(Answer.NoulAnswer(0.004, 0.996), parsed.answers["near_zero"])
+        assertEquals(Answer.NoulAnswer(0.997, 0.997), parsed.answers["near_one"])
     }
 
     @Test
@@ -190,7 +213,7 @@ class DecisionClientTest {
     }
 
     private companion object {
-        // Captured from HTTP 200 on v1beta/decisions; only whitespace changed.
+        // Captured from HTTP 200 on v1beta/decisions (Decision 1 schema, compatible with Decision 2); only whitespace changed.
         val GEMINI_RESPONSE =
             """
             {

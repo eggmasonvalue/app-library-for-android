@@ -22,14 +22,26 @@ private const val USAGE_CACHE_FILE = "usage_cache.json"
 /** How far back aggregated visible time counts as a secondary tie-breaker. */
 private val USAGE_WINDOW = 14.days
 
-/** How far back individual launch events are queried and kept in local launch history. */
+/** How far back raw Android UsageEvents are queried (OS retention is ~7–10 days). */
 private val EVENTS_WINDOW = 7.days
 
-/** Ignore repeated activity resumptions for the same launcher within one short session. */
-private const val LAUNCH_DEDUP_MS = 30_000L
+/** How far back persisted launch history is retained for habitual ranking. */
+private val HISTORY_WINDOW = 30.days
 
-/** Half-life for launch recency weighting (in days). */
-private const val RECENCY_HALF_LIFE_DAYS = 3.0
+/** Ignore repeated resumptions for the same app within one 10-minute session. */
+private const val SESSION_DEDUP_MS = 10 * 60_000L
+
+/** Ignore sub-2-second transient resumptions (e.g. accidental taps or share-sheet flashes). */
+private const val MIN_SESSION_DWELL_MS = 2_000L
+
+/** Deduplicate identical or near-identical timestamps when merging OS events into cached history. */
+private const val MERGE_DEDUP_MS = 1_000L
+
+/** Cap persisted launch timestamps per app to keep usage_cache.json small. */
+private const val MAX_HISTORY_PER_APP = 512
+
+/** Half-life for launch recency weighting (in days) over the 30-day history. */
+private const val RECENCY_HALF_LIFE_DAYS = 7.0
 private const val MILLIS_PER_DAY = 86_400_000.0
 private const val MILLIS_PER_MINUTE = 60_000.0
 private val usageCacheLock = Any()
@@ -45,6 +57,7 @@ internal data class LaunchEvent(
     val packageName: String,
     val className: String?,
     val timestampMs: Long,
+    val dwellMs: Long? = null,
 )
 
 fun Context.hasUsageAccess(): Boolean =
@@ -65,10 +78,9 @@ fun Context.recordAppLaunch(
     synchronized(usageCacheLock) {
         val file = File(filesDir, USAGE_CACHE_FILE)
         val cache = readUsageCache(file)
-        val cutoff = nowMs - EVENTS_WINDOW.inWholeMilliseconds
+        val cutoff = nowMs - HISTORY_WINDOW.inWholeMilliseconds
         val updated = cache.launches.toMutableMap()
-        val recent = updated[appKey].orEmpty().filter { it >= cutoff } + nowMs
-        updated[appKey] = recent.takeLast(64)
+        updated[appKey] = mergeLaunchTimestamps(updated[appKey].orEmpty(), listOf(nowMs), cutoff)
         writeUsageCache(file, cache.copy(launches = updated))
     }
 }
@@ -76,10 +88,11 @@ fun Context.recordAppLaunch(
 /**
  * Per-launcher-activity usage scores keyed by [App.key].
  *
- * Uses recency-weighted launch frequency from [UsageEvents] plus a gentle logarithmic screen-time
- * tie-breaker from [UsageStatsManager.queryAndAggregateUsageStats], while isolating secondary
- * multi-launcher aliases (e.g. Amazon Pay vs Amazon Shopping) from package-wide screen time.
- * Falls back to the last non-empty snapshot when Android returns empty while locked.
+ * Uses recency-weighted session frequency over a rolling 30-day history (10-minute session dedup,
+ * 7-day half-life, filtering sub-2-second transient resumptions) plus a gentle logarithmic
+ * screen-time tie-breaker from [UsageStatsManager.queryAndAggregateUsageStats], while isolating
+ * secondary multi-launcher aliases (e.g. Amazon Pay vs Amazon Shopping) from package-wide screen
+ * time. Falls back to the last non-empty snapshot when Android returns empty while locked.
  */
 fun Context.usageScores(installed: List<App>): Map<String, Double> {
     if (!hasUsageAccess()) return emptyMap()
@@ -101,18 +114,15 @@ fun Context.usageScores(installed: List<App>): Map<String, Double> {
     val apps = installed.map { UsageApp(it.key, it.packageName, it.component.className, it.label) }
     return synchronized(usageCacheLock) {
         val cache = readUsageCache(cacheFile)
-        val cutoff = now - EVENTS_WINDOW.inWholeMilliseconds
-        val prunedLaunches =
-            cache.launches
-                .mapValues { (_, times) -> times.filter { it >= cutoff } }
-                .filterValues { it.isNotEmpty() }
+        val cutoff = now - HISTORY_WINDOW.inWholeMilliseconds
         // Android 11+ returns empty UsageStats/UsageEvents while the device is locked; keep cached scores.
         if (events.isEmpty() && visibleMs.isEmpty() && cache.scores.isNotEmpty()) {
             return@synchronized cache.scores
         }
-        val scores = computeUsageScores(apps, events, visibleMs, prunedLaunches, now)
-        if (scores.isNotEmpty() || prunedLaunches != cache.launches) {
-            writeUsageCache(cacheFile, UsageCache(scores.ifEmpty { cache.scores }, prunedLaunches))
+        val mergedHistory = mergeEventHistory(apps, events, cache.launches, cutoff)
+        val scores = computeUsageScores(apps, emptyList(), visibleMs, mergedHistory, now)
+        if (scores.isNotEmpty() || mergedHistory != cache.launches) {
+            writeUsageCache(cacheFile, UsageCache(scores.ifEmpty { cache.scores }, mergedHistory))
         }
         scores.ifEmpty { cache.scores }
     }
@@ -128,14 +138,77 @@ private fun queryLaunchEvents(
 ): List<LaunchEvent> {
     val result = manager.queryEvents(beginTime, endTime) ?: return emptyList()
     val event = UsageEvents.Event()
-    return buildList {
-        while (result.hasNextEvent()) {
-            result.getNextEvent(event)
-            if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED && !event.packageName.isNullOrBlank()) {
-                add(LaunchEvent(event.packageName, event.className, event.timeStamp))
+    val raw = mutableListOf<Triple<Int, Pair<String, String?>, Long>>()
+    while (result.hasNextEvent()) {
+        result.getNextEvent(event)
+        val pkg = event.packageName
+        if (pkg.isNullOrBlank()) continue
+        if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED || event.eventType == UsageEvents.Event.ACTIVITY_PAUSED) {
+            raw.add(Triple(event.eventType, pkg to event.className, event.timeStamp))
+        }
+    }
+    return buildLaunchEvents(raw)
+}
+
+internal fun buildLaunchEvents(raw: List<Triple<Int, Pair<String, String?>, Long>>): List<LaunchEvent> {
+    val openIndexByActivity = mutableMapOf<Pair<String, String?>, Int>()
+    val events = mutableListOf<LaunchEvent>()
+    for ((type, target, ts) in raw) {
+        when (type) {
+            UsageEvents.Event.ACTIVITY_RESUMED -> {
+                openIndexByActivity[target] = events.size
+                events.add(LaunchEvent(target.first, target.second, ts, dwellMs = null))
+            }
+
+            UsageEvents.Event.ACTIVITY_PAUSED -> {
+                val idx = openIndexByActivity.remove(target) ?: continue
+                val resumed = events[idx]
+                events[idx] = resumed.copy(dwellMs = (ts - resumed.timestampMs).coerceAtLeast(0L))
             }
         }
     }
+    return events
+}
+
+internal fun mergeEventHistory(
+    installed: List<UsageApp>,
+    events: List<LaunchEvent>,
+    cachedLaunches: Map<String, List<Long>>,
+    cutoffMs: Long,
+): Map<String, List<Long>> {
+    val byPackage = installed.groupBy { it.packageName }
+    val primaryByPackage = byPackage.mapValues { (_, group) -> primaryLauncher(group) }
+    val incoming = mutableMapOf<String, MutableList<Long>>()
+    for (event in events) {
+        if (event.dwellMs != null && event.dwellMs < MIN_SESSION_DWELL_MS) continue
+        val group = byPackage[event.packageName] ?: continue
+        val target = attributeEvent(event, group, primaryByPackage.getValue(event.packageName)) ?: continue
+        incoming.getOrPut(target.key) { mutableListOf() }.add(event.timestampMs)
+    }
+    val allKeys = cachedLaunches.keys + incoming.keys
+    val merged = linkedMapOf<String, List<Long>>()
+    for (key in allKeys) {
+        val combined = mergeLaunchTimestamps(cachedLaunches[key].orEmpty(), incoming[key].orEmpty(), cutoffMs)
+        if (combined.isNotEmpty()) merged[key] = combined
+    }
+    return merged
+}
+
+private fun mergeLaunchTimestamps(
+    existing: List<Long>,
+    incoming: List<Long>,
+    cutoffMs: Long,
+): List<Long> {
+    val sorted = (existing + incoming).filter { it >= cutoffMs }.sorted()
+    if (sorted.isEmpty()) return emptyList()
+    val deduped = ArrayList<Long>(sorted.size)
+    var last = Long.MIN_VALUE
+    for (ts in sorted) {
+        if (last != Long.MIN_VALUE && ts - last < MERGE_DEDUP_MS) continue
+        deduped.add(ts)
+        last = ts
+    }
+    return deduped.takeLast(MAX_HISTORY_PER_APP)
 }
 
 internal fun computeUsageScores(
@@ -148,12 +221,16 @@ internal fun computeUsageScores(
     val byPackage = installed.groupBy { it.packageName }
     val primaryByPackage = byPackage.mapValues { (_, group) -> primaryLauncher(group) }
     val launchTimes = mutableMapOf<String, MutableList<Long>>()
+    val cutoff = nowMs - HISTORY_WINDOW.inWholeMilliseconds
 
     for ((key, times) in recordedLaunches) {
-        launchTimes.getOrPut(key) { mutableListOf() }.addAll(times)
+        val recent = times.filter { it >= cutoff }
+        if (recent.isNotEmpty()) launchTimes.getOrPut(key) { mutableListOf() }.addAll(recent)
     }
 
     for (event in events) {
+        if (event.timestampMs < cutoff) continue
+        if (event.dwellMs != null && event.dwellMs < MIN_SESSION_DWELL_MS) continue
         val group = byPackage[event.packageName] ?: continue
         val target = attributeEvent(event, group, primaryByPackage.getValue(event.packageName)) ?: continue
         launchTimes.getOrPut(target.key) { mutableListOf() }.add(event.timestampMs)
@@ -246,7 +323,7 @@ private fun recencyWeightedLaunches(
     var lastAccepted = Long.MIN_VALUE
     for (ts in sorted) {
         if (ts > nowMs + 60_000L) continue
-        if (lastAccepted != Long.MIN_VALUE && ts - lastAccepted < LAUNCH_DEDUP_MS) continue
+        if (lastAccepted != Long.MIN_VALUE && ts - lastAccepted < SESSION_DEDUP_MS) continue
         lastAccepted = ts
         val ageDays = ((nowMs - ts).coerceAtLeast(0L)) / MILLIS_PER_DAY
         score += 0.5.pow(ageDays / RECENCY_HALF_LIFE_DAYS)

@@ -146,9 +146,28 @@ object Widgets {
         ?.provider
         ?.className == RecentWidget::class.java.name
 
+    /** Repoints any pinned widgets referencing [from] to [to] (used on folder rename). */
+    fun rebindCategory(
+        context: Context,
+        from: String,
+        to: String,
+    ) {
+        if (from == to) return
+        ids(context).forEach { id ->
+            val spec = WidgetSpecs.get(context, id) ?: return@forEach
+            if (spec.category == from) WidgetSpecs.put(context, id, spec.copy(category = to))
+        }
+    }
+
+    /** Number of pinned home-screen widgets currently bound to [category]. */
+    fun widgetCount(
+        context: Context,
+        category: String,
+    ): Int = ids(context).count { WidgetSpecs.get(context, it)?.category == category }
+
     /**
-     * After a sort from scratch, points each widget whose category vanished at the new category
-     * sharing most of its apps, then redraws everything.
+     * After a sort from scratch, points each widget whose automatic category vanished at the new
+     * category sharing most of its apps, then redraws everything.
      */
     fun onLibraryChanged(
         context: Context,
@@ -160,7 +179,7 @@ object Widgets {
                 val spec = WidgetSpecs.get(context, id) ?: return@forEach
                 val name = spec.category ?: return@forEach
                 if (new[name] != null) return@forEach
-                val before = old[name]?.apps ?: return@forEach
+                val before = old.categories.find { it.name == name }?.apps ?: return@forEach
                 new.allCategories
                     .maxByOrNull { (it.apps intersect before).size }
                     ?.takeIf { (it.apps intersect before).isNotEmpty() }

@@ -71,9 +71,15 @@ internal sealed interface RefineRequest {
     data class Prompt(
         val mode: RefineMode,
         val text: String = "",
+        val folderName: String = "",
     ) : RefineRequest
 
     data class Refresh(
+        val folder: String,
+        val query: String,
+    ) : RefineRequest
+
+    data class EditPrompt(
         val folder: String,
         val query: String,
     ) : RefineRequest
@@ -107,9 +113,11 @@ internal fun RefineSheet(
     onOpenSettings: (RefineRequest) -> Unit,
 ) {
     val refresh = request as? RefineRequest.Refresh
+    val editPrompt = request as? RefineRequest.EditPrompt
     val form = request as? RefineRequest.Prompt
     var mode by remember(request) { mutableStateOf(form?.mode ?: RefineMode.CREATE_CATEGORY) }
-    var prompt by remember(request) { mutableStateOf(form?.text ?: refresh?.query.orEmpty()) }
+    var folderName by remember(request) { mutableStateOf(form?.folderName.orEmpty()) }
+    var prompt by remember(request) { mutableStateOf(form?.text ?: editPrompt?.query ?: refresh?.query.orEmpty()) }
     var previewing by remember(request) { mutableStateOf(refresh != null) }
     var status by remember { mutableStateOf("Preparing your preview…") }
     var preview by remember { mutableStateOf<RefinePreview?>(null) }
@@ -134,15 +142,28 @@ internal fun RefineSheet(
 
     LaunchedEffect(request, previewing) {
         if (!previewing) return@LaunchedEffect
-        if (mode == RefineMode.CREATE_CATEGORY && !settingsStore.state.value.isConfigured()) {
+        val needsCloudProvider = refresh != null || editPrompt != null || mode == RefineMode.CREATE_CATEGORY
+        if (needsCloudProvider && !settingsStore.state.value.isConfigured()) {
             issue = PreviewIssue("Set up a decision provider to match apps to your description.", needsSettings = true)
         } else {
             try {
                 preview =
-                    if (refresh == null) {
-                        refiner.preview(prompt.trim(), mode) { status = it }
-                    } else {
-                        refiner.previewRefreshUserCategory(refresh.folder) { status = it }
+                    when {
+                        refresh != null -> {
+                            refiner.previewRefreshUserCategory(refresh.folder) { status = it }
+                        }
+
+                        editPrompt != null -> {
+                            refiner.previewEditUserCategoryQuery(editPrompt.folder, prompt.trim()) { status = it }
+                        }
+
+                        mode == RefineMode.CREATE_CATEGORY -> {
+                            refiner.previewCreateUserCategory(folderName.trim(), prompt.trim()) { status = it }
+                        }
+
+                        else -> {
+                            refiner.preview(prompt.trim(), mode) { status = it }
+                        }
                     }
             } catch (e: CancellationException) {
                 throw e
@@ -155,7 +176,7 @@ internal fun RefineSheet(
         previewing = false
     }
 
-    val previewBack = form != null && preview != null
+    val previewBack = refresh == null && preview != null
     ModalBottomSheet(
         onDismissRequest = { if (!applying) onDismiss() },
         sheetState = rememberFullSheetState(canDismiss = !applying),
@@ -173,7 +194,10 @@ internal fun RefineSheet(
             if (candidate == null) {
                 RefineInput(
                     refresh = refresh,
+                    editPrompt = editPrompt,
+                    library = library,
                     mode = mode,
+                    folderName = folderName,
                     prompt = prompt,
                     suggestions = remember(mode, library, installed) { examplePrompts(mode, library, installed) },
                     progress = status.takeIf { previewing },
@@ -182,24 +206,35 @@ internal fun RefineSheet(
                         mode = it
                         issue = null
                     },
+                    onFolderName = {
+                        folderName = it
+                        issue = null
+                    },
                     onPrompt = {
                         prompt = it
                         issue = null
                     },
                     onPreview = ::startPreview,
                     onCancel = onDismiss,
-                    onOpenSettings = { onOpenSettings(refresh ?: RefineRequest.Prompt(mode, prompt)) },
+                    onOpenSettings = {
+                        onOpenSettings(
+                            refresh
+                                ?: editPrompt?.copy(query = prompt)
+                                ?: RefineRequest.Prompt(mode, prompt, folderName),
+                        )
+                    },
                 )
             } else {
                 PreviewContent(
                     preview = candidate,
-                    refreshFolder = refresh?.folder,
+                    existingFolder = refresh?.folder ?: editPrompt?.folder,
+                    canGoBack = refresh == null,
                     library = library,
                     installed = installed,
                     sorting = sort is Sorter.State.Running,
                     applying = applying,
                     applyError = applyError,
-                    onBack = if (form != null) ::goBack else onDismiss,
+                    onBack = if (refresh == null) ::goBack else onDismiss,
                     onApply = { selected ->
                         if (!applying && sorter.state.value !is Sorter.State.Running) {
                             applying = true
@@ -227,17 +262,25 @@ internal fun RefineSheet(
 @Composable
 private fun RefineInput(
     refresh: RefineRequest.Refresh?,
+    editPrompt: RefineRequest.EditPrompt?,
+    library: Library,
     mode: RefineMode,
+    folderName: String,
     prompt: String,
     suggestions: List<Pair<String, String>>,
     progress: String?,
     issue: PreviewIssue?,
     onMode: (RefineMode) -> Unit,
+    onFolderName: (String) -> Unit,
     onPrompt: (String) -> Unit,
     onPreview: () -> Unit,
     onCancel: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val creating = refresh == null && editPrompt == null && mode == RefineMode.CREATE_CATEGORY
+    val duplicateName = creating && folderName.isNotBlank() && library.hasCategoryNameIgnoreCase(folderName.trim())
+    val canPreview = progress == null && prompt.isNotBlank() && (!creating || (folderName.isNotBlank() && !duplicateName))
+
     Column(Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.weight(1f),
@@ -254,6 +297,14 @@ private fun RefineInput(
                         )
                     }
 
+                    editPrompt != null -> {
+                        SheetHeading(
+                            "Saved prompt",
+                            "Edit “${editPrompt.folder}”",
+                            "Update what belongs in this folder and review the new match.",
+                        )
+                    }
+
                     mode == RefineMode.REFINE -> {
                         SheetHeading(
                             "Make it yours",
@@ -266,12 +317,12 @@ private fun RefineInput(
                         SheetHeading(
                             "Make it yours",
                             "Create a folder",
-                            "Describe the apps to include. They can stay in their other folders too.",
+                            "Name your folder and describe which apps belong in it. They stay in their automatic folders too.",
                         )
                     }
                 }
             }
-            if (refresh == null) {
+            if (refresh == null && editPrompt == null) {
                 item("mode") {
                     ConnectedChoiceRow(
                         RefineMode.entries,
@@ -281,12 +332,44 @@ private fun RefineInput(
                         enabled = progress == null,
                     )
                 }
+            }
+            if (creating) {
+                item("folder-name") {
+                    OutlinedTextField(
+                        value = folderName,
+                        onValueChange = onFolderName,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Folder name") },
+                        placeholder = { Text("e.g. Travel") },
+                        shape = PanelShape,
+                        enabled = progress == null,
+                        singleLine = true,
+                        isError = duplicateName,
+                        supportingText =
+                            if (duplicateName) {
+                                { Text("A folder with this name already exists.") }
+                            } else {
+                                null
+                            },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    )
+                }
+            }
+            if (refresh == null) {
                 item("prompt") {
                     OutlinedTextField(
                         value = prompt,
                         onValueChange = onPrompt,
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text(if (mode == RefineMode.REFINE) "What should change?" else "What belongs in the folder?") },
+                        label = {
+                            Text(
+                                if (editPrompt == null && mode == RefineMode.REFINE) {
+                                    "What should change?"
+                                } else {
+                                    "What belongs in the folder?"
+                                },
+                            )
+                        },
                         shape = PanelShape,
                         enabled = progress == null,
                         minLines = 3,
@@ -294,12 +377,24 @@ private fun RefineInput(
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     )
                 }
-                item("examples") {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SectionLabel("Try an example")
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            suggestions.forEach { (label, example) ->
-                                SuggestionChip(onClick = { onPrompt(example) }, label = { Text(label) }, enabled = progress == null)
+                if (editPrompt == null) {
+                    item("examples") {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SectionLabel("Try an example")
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                suggestions.forEach { (label, example) ->
+                                    SuggestionChip(
+                                        onClick = {
+                                            if (mode == RefineMode.CREATE_CATEGORY) onFolderName(label)
+                                            onPrompt(example)
+                                        },
+                                        label = { Text(label) },
+                                        enabled = progress == null,
+                                    )
+                                }
                             }
                         }
                     }
@@ -338,7 +433,7 @@ private fun RefineInput(
         }
         SheetActionFooter {
             TextButton(onClick = onCancel) { Text("Cancel") }
-            Button(onClick = onPreview, enabled = progress == null && prompt.isNotBlank(), shapes = ButtonDefaults.shapes()) {
+            Button(onClick = onPreview, enabled = canPreview, shapes = ButtonDefaults.shapes()) {
                 Text(if (refresh != null && issue != null) "Retry preview" else "Preview changes")
             }
         }
@@ -348,7 +443,8 @@ private fun RefineInput(
 @Composable
 private fun PreviewContent(
     preview: RefinePreview,
-    refreshFolder: String?,
+    existingFolder: String?,
+    canGoBack: Boolean,
     library: Library,
     installed: Map<String, App>,
     sorting: Boolean,
@@ -367,12 +463,12 @@ private fun PreviewContent(
                 ?: preview.proposedLibrary
         }
     val changes = remember(base, proposed, preview) { folderChanges(base, proposed, preview.renamedCategories) }
-    val formerMembers = refreshFolder?.let { name -> base.userCategories.find { it.name == name }?.apps }.orEmpty()
+    val formerMembers = existingFolder?.let { name -> base.userCategories.find { it.name == name }?.apps }.orEmpty()
     val removedMembers =
-        remember(formerMembers, proposed, refreshFolder, installed) {
+        remember(formerMembers, proposed, existingFolder, installed) {
             val remaining =
                 proposed.userCategories
-                    .find { it.name == refreshFolder }
+                    .find { it.name == existingFolder }
                     ?.apps
                     .orEmpty()
             (formerMembers - remaining).sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { installed[it]?.label ?: it })
@@ -388,7 +484,7 @@ private fun PreviewContent(
     val canApply = !applying && !sorting && base == library && proposed != base
     val title =
         when {
-            refreshFolder != null -> "Refresh “$refreshFolder”"
+            existingFolder != null -> "Update “$existingFolder”"
             selected == defaults -> preview.summary
             else -> "Review your changes"
         }
@@ -484,7 +580,7 @@ private fun PreviewContent(
             )
         }
         SheetActionFooter {
-            TextButton(onClick = onBack, enabled = !applying) { Text(if (refreshFolder == null) "Back" else "Cancel") }
+            TextButton(onClick = onBack, enabled = !applying) { Text(if (canGoBack) "Back" else "Cancel") }
             Button(onClick = { onApply(selected) }, enabled = canApply, shapes = ButtonDefaults.shapes()) {
                 Text(if (applying) "Applying…" else "Apply changes")
             }

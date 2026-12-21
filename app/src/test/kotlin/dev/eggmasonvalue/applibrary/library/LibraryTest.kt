@@ -77,4 +77,37 @@ class LibraryTest {
         assertEquals(library.userCategories, result.userCategories)
         assertEquals(library.sortedAt, result.sortedAt)
     }
+
+    @Test
+    fun renamesAndDeletesUserFoldersWithValidation() {
+        val library =
+            Library(
+                listOf(Category("Maps", setOf("a"))),
+                42,
+                listOf(UserCategory("Hiking", setOf("a"), "Trails"), UserCategory("Work", setOf("b"))),
+            )
+
+        val renamed = library.renameUserCategory("Hiking", "  Outdoors  ")
+        assertEquals(
+            listOf(UserCategory("Outdoors", setOf("a"), "Trails"), UserCategory("Work", setOf("b"))),
+            renamed.userCategories,
+        )
+        // Case-only rename of the same folder is allowed.
+        assertEquals(
+            "outdoors",
+            renamed
+                .renameUserCategory("Outdoors", "outdoors")
+                .userCategories
+                .first()
+                .name,
+        )
+        // Duplicate or blank names are rejected.
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { library.renameUserCategory("Hiking", "maps") }
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { library.renameUserCategory("Hiking", "WORK") }
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { library.renameUserCategory("Hiking", "   ") }
+
+        val deleted = renamed.deleteUserCategory("Outdoors")
+        assertEquals(listOf(UserCategory("Work", setOf("b"))), deleted.userCategories)
+        assertEquals(library.categories, deleted.categories)
+    }
 }
