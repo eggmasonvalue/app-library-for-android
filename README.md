@@ -5,7 +5,7 @@ App Library sorts your apps into folders you can pin as home-screen widgets. It'
 <p align="center">
   <img src="docs/screenshots/widgets.png" alt="Bare icon folders and a translucent card widget on the home screen" width="270" />
   &nbsp;&nbsp;&nbsp;
-  <img src="docs/screenshots/folder.png" alt="Frosted Food &amp; Groceries folder panel opened from a home-screen widget" width="270" />
+  <img src="docs/screenshots/folder.png" alt="Frosted Browsers &amp; Search folder panel opened from a home-screen widget" width="270" />
 </p>
 
 <details>
@@ -14,7 +14,7 @@ App Library sorts your apps into folders you can pin as home-screen widgets. It'
 <p align="center">
   <img src="docs/screenshots/library.png" alt="App Library folders" width="190" />
   &nbsp;
-  <img src="docs/screenshots/refine.png" alt="On-device Refine preview moving MedPlus to Health &amp; Fitness" width="190" />
+  <img src="docs/screenshots/refine.png" alt="Refine your library sheet with connected Refine and Create folder toggle" width="190" />
   &nbsp;
   <img src="docs/screenshots/ontology.png" alt="Editable category ontology" width="190" />
   &nbsp;
