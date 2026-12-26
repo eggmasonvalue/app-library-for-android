@@ -7,7 +7,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlexBox
+import androidx.compose.foundation.layout.FlexWrap
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -18,7 +19,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -117,8 +122,8 @@ internal fun RefineSheet(
     val editPrompt = request as? RefineRequest.EditPrompt
     val form = request as? RefineRequest.Prompt
     var mode by remember(request) { mutableStateOf(form?.mode ?: RefineMode.CREATE_CATEGORY) }
-    var folderName by remember(request) { mutableStateOf(form?.folderName.orEmpty()) }
-    var prompt by remember(request) { mutableStateOf(form?.text ?: editPrompt?.query ?: refresh?.query.orEmpty()) }
+    val folderNameState = remember(request) { TextFieldState(form?.folderName.orEmpty()) }
+    val promptState = remember(request) { TextFieldState(form?.text ?: editPrompt?.query ?: refresh?.query.orEmpty()) }
     var previewing by remember(request) { mutableStateOf(refresh != null) }
     var status by remember { mutableStateOf(RefineProgress("Preparing your preview…")) }
     var preview by remember { mutableStateOf<RefinePreview?>(null) }
@@ -128,6 +133,10 @@ internal fun RefineSheet(
     val sort by sorter.state.collectAsState()
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
+
+    LaunchedEffect(folderNameState.text.toString(), promptState.text.toString()) {
+        issue = null
+    }
 
     fun startPreview() {
         focus.clearFocus()
@@ -143,6 +152,8 @@ internal fun RefineSheet(
 
     LaunchedEffect(request, previewing) {
         if (!previewing) return@LaunchedEffect
+        val folderName = folderNameState.text.toString()
+        val prompt = promptState.text.toString()
         val needsCloudProvider = refresh != null || editPrompt != null || mode == RefineMode.CREATE_CATEGORY
         if (needsCloudProvider && !settingsStore.state.value.isConfigured()) {
             issue = PreviewIssue("Set up a decision provider to match apps to your description.", needsSettings = true)
@@ -198,8 +209,8 @@ internal fun RefineSheet(
                     editPrompt = editPrompt,
                     library = library,
                     mode = mode,
-                    folderName = folderName,
-                    prompt = prompt,
+                    folderNameState = folderNameState,
+                    promptState = promptState,
                     suggestions = remember(mode, library, installed) { examplePrompts(mode, library, installed) },
                     progress = status.takeIf { previewing },
                     issue = issue,
@@ -207,17 +218,11 @@ internal fun RefineSheet(
                         mode = it
                         issue = null
                     },
-                    onFolderName = {
-                        folderName = it
-                        issue = null
-                    },
-                    onPrompt = {
-                        prompt = it
-                        issue = null
-                    },
                     onPreview = ::startPreview,
                     onCancel = onDismiss,
                     onOpenSettings = {
+                        val prompt = promptState.text.toString()
+                        val folderName = folderNameState.text.toString()
                         onOpenSettings(
                             refresh
                                 ?: editPrompt?.copy(query = prompt)
@@ -266,25 +271,30 @@ private fun RefineInput(
     editPrompt: RefineRequest.EditPrompt?,
     library: Library,
     mode: RefineMode,
-    folderName: String,
-    prompt: String,
+    folderNameState: TextFieldState,
+    promptState: TextFieldState,
     suggestions: List<Pair<String, String>>,
     progress: RefineProgress?,
     issue: PreviewIssue?,
     onMode: (RefineMode) -> Unit,
-    onFolderName: (String) -> Unit,
-    onPrompt: (String) -> Unit,
     onPreview: () -> Unit,
     onCancel: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val folderName = folderNameState.text.toString()
+    val prompt = promptState.text.toString()
     val creating = refresh == null && editPrompt == null && mode == RefineMode.CREATE_CATEGORY
     val duplicateName = creating && folderName.isNotBlank() && library.hasCategoryNameIgnoreCase(folderName.trim())
     val canPreview = progress == null && prompt.isNotBlank() && (!creating || (folderName.isNotBlank() && !duplicateName))
+    val listState = rememberLazyListState()
 
     Column(Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.weight(1f),
+            state = listState,
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .progressiveScrollEdgeBlur(listState.canScrollBackward, listState.canScrollForward),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -337,14 +347,13 @@ private fun RefineInput(
             if (creating) {
                 item("folder-name") {
                     OutlinedTextField(
-                        value = folderName,
-                        onValueChange = onFolderName,
+                        state = folderNameState,
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Folder name") },
                         placeholder = { Text("e.g. Travel") },
                         shape = PanelShape,
                         enabled = progress == null,
-                        singleLine = true,
+                        lineLimits = TextFieldLineLimits.SingleLine,
                         isError = duplicateName,
                         supportingText =
                             if (duplicateName) {
@@ -359,8 +368,7 @@ private fun RefineInput(
             if (refresh == null) {
                 item("prompt") {
                     OutlinedTextField(
-                        value = prompt,
-                        onValueChange = onPrompt,
+                        state = promptState,
                         modifier = Modifier.fillMaxWidth(),
                         label = {
                             Text(
@@ -373,8 +381,7 @@ private fun RefineInput(
                         },
                         shape = PanelShape,
                         enabled = progress == null,
-                        minLines = 3,
-                        maxLines = 6,
+                        lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 3, maxHeightInLines = 6),
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     )
                 }
@@ -382,15 +389,17 @@ private fun RefineInput(
                     item("examples") {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             SectionLabel("Try an example")
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            FlexBox(
+                                config = {
+                                    wrap(FlexWrap.Wrap)
+                                    gap(8.dp)
+                                },
                             ) {
                                 suggestions.forEach { (label, example) ->
                                     SuggestionChip(
                                         onClick = {
-                                            if (mode == RefineMode.CREATE_CATEGORY) onFolderName(label)
-                                            onPrompt(example)
+                                            if (mode == RefineMode.CREATE_CATEGORY) folderNameState.setTextAndPlaceCursorAtEnd(label)
+                                            promptState.setTextAndPlaceCursorAtEnd(example)
                                         },
                                         label = { Text(label) },
                                         enabled = progress == null,
@@ -461,7 +470,7 @@ private fun RefineInput(
             }
         }
         SheetActionFooter {
-            TextButton(onClick = onCancel) { Text("Cancel") }
+            TextButton(onClick = onCancel, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
             Button(onClick = onPreview, enabled = canPreview, shapes = ButtonDefaults.shapes()) {
                 Text(if (refresh != null && issue != null) "Retry preview" else "Preview changes")
             }
@@ -690,7 +699,12 @@ private fun FolderDiffChips(changes: List<FolderChange>) {
     val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SectionLabel("Folder changes")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlexBox(
+            config = {
+                wrap(FlexWrap.Wrap)
+                gap(6.dp)
+            },
+        ) {
             changes.forEach { change ->
                 when (change.kind) {
                     FolderChangeKind.ADDED -> StatusPill(change.text, colors.primaryContainer, colors.onPrimaryContainer)

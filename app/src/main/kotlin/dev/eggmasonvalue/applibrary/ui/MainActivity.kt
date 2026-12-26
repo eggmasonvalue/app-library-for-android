@@ -7,6 +7,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.CapturedAnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,7 +38,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerRounding
+import androidx.compose.foundation.shape.PolygonShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -51,6 +61,7 @@ import androidx.compose.material3.FloatingToolbarExitDirection
 import androidx.compose.material3.FloatingToolbarScrollBehavior
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
@@ -290,13 +301,21 @@ private fun WelcomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Surface(
-                    shape = PanelShape,
+                    shape =
+                        PolygonShape.star(
+                            numPoints = 12,
+                            innerRadiusRatio = 0.86f,
+                            outerRounding = CornerRounding.fraction(0.6f),
+                            innerRounding = CornerRounding.fraction(0.6f),
+                        ),
                     color = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                 ) {
                     Symbol(R.drawable.ic_widgets, modifier = Modifier.padding(18.dp).size(36.dp))
                 }
-                IconButton(onClick = onSettings) { Symbol(R.drawable.ic_settings, "Settings") }
+                IconButton(onClick = onSettings, shapes = IconButtonDefaults.shapes()) {
+                    Symbol(R.drawable.ic_settings, "Settings")
+                }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionLabel("App Library")
@@ -308,7 +327,15 @@ private fun WelcomeScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (failure != null) SortFailureCard(failure, onSettings, onDismissFailure)
+            CapturedAnimatedVisibility(
+                visible = failure != null,
+                enter =
+                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) + expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()),
+                exit =
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()),
+            ) {
+                if (failure != null) SortFailureCard(failure, onSettings, onDismissFailure)
+            }
             SetupChecklistSection(
                 usageAccess = usageAccess,
                 notificationsAllowed = notificationsAllowed,
@@ -499,9 +526,17 @@ private fun LibraryScreen(
                     )
                 },
                 actions = {
-                    IconButton(onClick = onOntology) { Symbol(R.drawable.ic_account_tree, "Edit ontology") }
-                    IconButton(onClick = onSettings) { Symbol(R.drawable.ic_settings, "Settings") }
-                    IconButton(onClick = { confirmResort = true }, enabled = sort !is Sorter.State.Running) {
+                    IconButton(onClick = onOntology, shapes = IconButtonDefaults.shapes()) {
+                        Symbol(R.drawable.ic_account_tree, "Edit ontology")
+                    }
+                    IconButton(onClick = onSettings, shapes = IconButtonDefaults.shapes()) {
+                        Symbol(R.drawable.ic_settings, "Settings")
+                    }
+                    IconButton(
+                        onClick = { confirmResort = true },
+                        enabled = sort !is Sorter.State.Running,
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
                         Symbol(R.drawable.ic_restart_alt, "Sort from scratch")
                     }
                 },
@@ -521,7 +556,11 @@ private fun LibraryScreen(
             val direction = LocalLayoutDirection.current
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .consumeWindowInsets(padding)
+                        .progressiveScrollEdgeBlur(listState.canScrollBackward, listState.canScrollForward),
                 contentPadding =
                     PaddingValues(
                         start = padding.calculateStartPadding(direction) + 16.dp,
@@ -531,10 +570,22 @@ private fun LibraryScreen(
                     ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                when (sort) {
-                    is Sorter.State.Running -> item("sort-progress") { SortProgressCard(sort, app.sorter::cancel) }
-                    is Sorter.State.Failed -> item("sort-failed") { SortFailureCard(sort, onSettings, app.sorter::dismissFailure) }
-                    Sorter.State.Idle -> Unit
+                item("sort-status") {
+                    CapturedAnimatedVisibility(
+                        visible = sort !is Sorter.State.Idle,
+                        enter =
+                            fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                                expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()),
+                        exit =
+                            fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                                shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()),
+                    ) {
+                        when (sort) {
+                            is Sorter.State.Running -> SortProgressCard(sort, app.sorter::cancel)
+                            is Sorter.State.Failed -> SortFailureCard(sort, onSettings, app.sorter::dismissFailure)
+                            Sorter.State.Idle -> Unit
+                        }
+                    }
                 }
                 if (!usageAccess || !notificationsAllowed) {
                     item("setup-permissions") {
@@ -647,19 +698,28 @@ private fun LibraryScreen(
                         "The decision model will regroup your apps using the current ontology. Your folders stay. " +
                             "Widgets for a replaced category follow the closest new match when there is one.",
                     )
-                    TextButton(onClick = {
-                        confirmResort = false
-                        onOntology()
-                    }) { Text("Edit ontology") }
+                    TextButton(
+                        onClick = {
+                            confirmResort = false
+                            onOntology()
+                        },
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text("Edit ontology") }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmResort = false
-                    onSort()
-                }, enabled = sort !is Sorter.State.Running) { Text("Sort") }
+                TextButton(
+                    onClick = {
+                        confirmResort = false
+                        onSort()
+                    },
+                    enabled = sort !is Sorter.State.Running,
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text("Sort") }
             },
-            dismissButton = { TextButton(onClick = { confirmResort = false }) { Text("Cancel") } },
+            dismissButton = {
+                TextButton(onClick = { confirmResort = false }, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+            },
         )
     }
 }
@@ -671,14 +731,21 @@ private fun LibraryActions(
     scrollBehavior: FloatingToolbarScrollBehavior?,
     modifier: Modifier = Modifier,
 ) {
-    val colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()
+    val baseColors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()
+    val colors =
+        if (supportsBackdropBlur()) {
+            baseColors.copy(toolbarContainerColor = baseColors.toolbarContainerColor.copy(alpha = 0.82f))
+        } else {
+            baseColors
+        }
     HorizontalFloatingToolbar(
         expanded = true,
         modifier =
             modifier
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                 .navigationBarsPadding()
-                .padding(bottom = FloatingToolbarDefaults.ScreenOffset),
+                .padding(bottom = FloatingToolbarDefaults.ScreenOffset)
+                .frostedBackdrop(radius = 24.dp, shape = CircleShape),
         colors = colors,
         scrollBehavior = scrollBehavior,
         floatingActionButton = {
@@ -734,7 +801,11 @@ private fun SectionCard(
                 StatusPill(appCount(section.apps.size))
                 if (onRename != null || onEditPrompt != null || onDelete != null) {
                     Box {
-                        IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(36.dp)) {
+                        IconButton(
+                            onClick = { menuOpen = true },
+                            modifier = Modifier.size(36.dp),
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
                             Symbol(R.drawable.ic_more_vert, "Folder options")
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -824,12 +895,17 @@ private fun AddDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                Widgets.pin(context, WidgetSpec(look, (section as? Section.Category)?.title))
-                onDismiss()
-            }) { Text("Add") }
+            TextButton(
+                onClick = {
+                    Widgets.pin(context, WidgetSpec(look, (section as? Section.Category)?.title))
+                    onDismiss()
+                },
+                shapes = ButtonDefaults.shapes(),
+            ) { Text("Add") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = {
+            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+        },
     )
 }
 
@@ -840,8 +916,8 @@ private fun RenameFolderDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
-    var name by rememberSaveable(currentName) { mutableStateOf(currentName) }
-    val trimmed = name.trim()
+    val nameState = rememberTextFieldState(currentName)
+    val trimmed = nameState.text.toString().trim()
     val duplicate =
         trimmed.isNotEmpty() &&
             !trimmed.equals(currentName, ignoreCase = true) &&
@@ -852,12 +928,11 @@ private fun RenameFolderDialog(
         title = { Text("Rename folder") },
         text = {
             OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
+                state = nameState,
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Folder name") },
                 shape = PanelShape,
-                singleLine = true,
+                lineLimits = TextFieldLineLimits.SingleLine,
                 isError = duplicate,
                 supportingText =
                     if (duplicate) {
@@ -869,9 +944,13 @@ private fun RenameFolderDialog(
             )
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(trimmed) }, enabled = canSave) { Text("Rename") }
+            TextButton(onClick = { onConfirm(trimmed) }, enabled = canSave, shapes = ButtonDefaults.shapes()) {
+                Text("Rename")
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = {
+            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+        },
     )
 }
 
@@ -895,9 +974,12 @@ private fun DeleteFolderDialog(
         confirmButton = {
             TextButton(
                 onClick = onConfirm,
+                shapes = ButtonDefaults.shapes(),
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text("Delete") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = {
+            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+        },
     )
 }

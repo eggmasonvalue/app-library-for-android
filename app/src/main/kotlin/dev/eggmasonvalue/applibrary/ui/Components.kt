@@ -3,6 +3,10 @@
 package dev.eggmasonvalue.applibrary.ui
 
 import android.graphics.Bitmap
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
+import android.graphics.Shader
+import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
@@ -24,7 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
@@ -34,6 +38,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SheetState
@@ -49,8 +54,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.blur.BlurRadiusSpec
+import androidx.compose.ui.graphics.blur.BlurStop
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -70,9 +85,102 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import kotlin.math.roundToInt
+import android.graphics.Outline as AndroidOutline
 
-internal val PanelShape = RoundedCornerShape(24.dp)
-internal val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+internal val PanelShape: Shape
+    @Composable get() = MaterialTheme.shapes.extraLarge
+
+internal val SheetShape: Shape
+    @Composable get() = MaterialTheme.shapes.extraLarge.copy(bottomStart = ZeroCornerSize, bottomEnd = ZeroCornerSize)
+
+/** Progressive top/bottom edge blur for scrollable containers; stays completely sharp when content doesn't overflow. */
+internal fun Modifier.progressiveScrollEdgeBlur(
+    canScrollBackward: Boolean,
+    canScrollForward: Boolean,
+    maxBlur: Dp = 10.dp,
+    edgeFraction: Float = 0.06f,
+): Modifier =
+    blur {
+        val topBlur = if (canScrollBackward) maxBlur else 0.dp
+        val bottomBlur = if (canScrollForward) maxBlur else 0.dp
+        blurRadiusSpec =
+            if (topBlur > 0.dp || bottomBlur > 0.dp) {
+                BlurRadiusSpec.verticalGradient(
+                    stops =
+                        listOf(
+                            BlurStop(0.00f, topBlur),
+                            BlurStop(edgeFraction, 0.dp),
+                            BlurStop(1f - edgeFraction, 0.dp),
+                            BlurStop(1.00f, bottomBlur),
+                        ),
+                )
+            } else {
+                BlurRadiusSpec.uniform(0.dp)
+            }
+        edgeTreatment = BlurredEdgeTreatment.Unbounded
+    }
+
+/** Whether Android 17 QPR2 (SDK 37.2) in-window [RenderNode.setBackdropRenderEffect] is available. */
+internal fun supportsBackdropBlur(): Boolean = Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.CINNAMON_BUN_2
+
+/**
+ * In-window frosted backdrop blur powered by Android 17 QPR2 (SDK 37.2)
+ * [RenderNode.setBackdropRenderEffect], clipped to [shape]. No-op on Android 17.0/17.1.
+ */
+internal fun Modifier.frostedBackdrop(
+    radius: Dp,
+    shape: Shape,
+): Modifier {
+    if (!supportsBackdropBlur()) return this
+    return composed {
+        val node = remember { RenderNode("frosted_backdrop") }
+        drawWithCache {
+            val w = size.width.roundToInt().coerceAtLeast(1)
+            val h = size.height.roundToInt().coerceAtLeast(1)
+            val radiusPx = radius.toPx()
+            node.setPosition(0, 0, w, h)
+            val outline = AndroidOutline()
+            when (val composeOutline = shape.createOutline(size, layoutDirection, this)) {
+                is Outline.Rectangle -> {
+                    outline.setRect(0, 0, w, h)
+                }
+
+                is Outline.Rounded -> {
+                    val rr = composeOutline.roundRect
+                    outline.setRoundRect(
+                        rr.left.roundToInt(),
+                        rr.top.roundToInt(),
+                        rr.right.roundToInt(),
+                        rr.bottom.roundToInt(),
+                        rr.topLeftCornerRadius.x,
+                    )
+                }
+
+                is Outline.Generic -> {
+                    outline.setPath(composeOutline.path.asAndroidPath())
+                }
+            }
+            node.setOutline(outline)
+            node.clipToOutline = true
+            if (Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.CINNAMON_BUN_2) {
+                node.setBackdropRenderEffect(
+                    if (radiusPx > 0f) {
+                        RenderEffect.createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP)
+                    } else {
+                        null
+                    },
+                )
+            }
+            node.beginRecording().also { node.endRecording() }
+            onDrawBehind {
+                val native = drawContext.canvas.nativeCanvas
+                if (native.isHardwareAccelerated) {
+                    native.drawRenderNode(node)
+                }
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,7 +206,9 @@ internal fun BackButton(
     onBack: () -> Unit,
     enabled: Boolean = true,
 ) {
-    IconButton(onClick = onBack, enabled = enabled) { Symbol(R.drawable.ic_arrow_back, "Back") }
+    IconButton(onClick = onBack, enabled = enabled, shapes = IconButtonDefaults.shapes()) {
+        Symbol(R.drawable.ic_arrow_back, "Back")
+    }
 }
 
 /** The theme supplies expressive springs for both the small entrance and the crossfade. */

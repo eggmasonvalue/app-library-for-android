@@ -31,6 +31,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FlexibleBottomAppBar
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
@@ -320,7 +321,11 @@ private fun CredentialField(
         textStyle = MaterialTheme.typography.bodyLarge,
         textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
         trailingIcon = {
-            IconButton(onClick = { visible = !visible }, enabled = enabled) {
+            IconButton(
+                onClick = { visible = !visible },
+                enabled = enabled,
+                shapes = IconButtonDefaults.shapes(),
+            ) {
                 Symbol(
                     if (visible) R.drawable.ic_visibility_off else R.drawable.ic_visibility,
                     if (visible) "Hide $label" else "Show $label",
