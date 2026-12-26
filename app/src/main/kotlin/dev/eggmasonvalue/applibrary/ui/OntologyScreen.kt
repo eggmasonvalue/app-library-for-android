@@ -27,7 +27,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -156,7 +159,7 @@ internal fun OntologyScreen(
                 subtitle = { Text("The rules behind your folders") },
                 navigationIcon = { BackButton(::attemptBack, enabled = !saving) },
                 actions = {
-                    TextButton(onClick = { confirmReset = true }, enabled = !saving) {
+                    TextButton(onClick = { confirmReset = true }, enabled = !saving, shapes = ButtonDefaults.shapes()) {
                         Symbol(R.drawable.ic_restart_alt, modifier = Modifier.size(18.dp))
                         Text("Reset", Modifier.padding(start = 6.dp))
                     }
@@ -190,8 +193,15 @@ internal fun OntologyScreen(
             }
         },
     ) { padding ->
+        val listState = rememberLazyListState()
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
+            state = listState,
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .consumeWindowInsets(padding)
+                    .progressiveScrollEdgeBlur(listState.canScrollBackward, listState.canScrollForward),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         ) {
@@ -252,12 +262,17 @@ internal fun OntologyScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmReset = false
-                    persist(store::resetToDefault) { draft = store.state.value }
-                }) { Text("Reset") }
+                TextButton(
+                    onClick = {
+                        confirmReset = false
+                        persist(store::resetToDefault) { draft = store.state.value }
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text("Reset") }
             },
-            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+            },
         )
     }
     if (confirmDiscard) {
@@ -266,12 +281,17 @@ internal fun OntologyScreen(
             title = { Text("Discard unsaved edits?") },
             text = { Text("Your saved ontology will stay as it was.") },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmDiscard = false
-                    onBack()
-                }) { Text("Discard") }
+                TextButton(
+                    onClick = {
+                        confirmDiscard = false
+                        onBack()
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text("Discard") }
             },
-            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscard = false }, shapes = ButtonDefaults.shapes()) { Text("Keep editing") }
+            },
         )
     }
 }
@@ -298,7 +318,9 @@ private fun DomainGroup(
             onEnabledChange = onDomainEnabled,
             summary = if (leafCount == 0) "No subcategories" else "$enabledLeaves of $leafCount subcategories enabled",
             leadingContent = {
-                IconButton(onClick = { expanded = !expanded }) { ExpandSymbol(expanded, domain.name) }
+                IconButton(onClick = { expanded = !expanded }, shapes = IconButtonDefaults.shapes()) {
+                    ExpandSymbol(expanded, domain.name)
+                }
             },
         )
         ExpandableContent(expanded) {
@@ -314,7 +336,9 @@ private fun DomainGroup(
                         )
                     }
                 }
-                TextButton(onClick = { onEditLeaf(null) }, enabled = editable) { Text("+ Add subcategory") }
+                TextButton(onClick = { onEditLeaf(null) }, enabled = editable, shapes = ButtonDefaults.shapes()) {
+                    Text("+ Add subcategory")
+                }
             }
         }
     }
@@ -493,11 +517,17 @@ private fun EntryEditorSheet(
     onDismiss: () -> Unit,
     onChange: (LeafSpec?) -> String?,
 ) {
-    var entry by remember(target) { mutableStateOf(current ?: LeafSpec("", "", "", "", emptyList())) }
-    var examples by remember(target) { mutableStateOf(entry.examples.joinToString(", ")) }
+    val initial = remember(target) { current ?: LeafSpec("", "", "", "", emptyList()) }
+    val nameState = remember(target) { TextFieldState(initial.name) }
+    val whatState = remember(target) { TextFieldState(initial.what) }
+    val notForState = remember(target) { TextFieldState(initial.notFor) }
+    val examplesState = remember(target) { TextFieldState(initial.examples.joinToString(", ")) }
+    var enabled by remember(target) { mutableStateOf(initial.enabled) }
+    var pinned by remember(target) { mutableStateOf(initial.pinned) }
     var issue by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     val noun = if (target is EditTarget.Domain) "domain" else "subcategory"
+    val editorScroll = rememberScrollState()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberFullSheetState(),
@@ -505,7 +535,11 @@ private fun EntryEditorSheet(
     ) {
         Column(Modifier.fillMaxHeight(0.92f)) {
             Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+                Modifier
+                    .weight(1f)
+                    .progressiveScrollEdgeBlur(editorScroll.canScrollBackward, editorScroll.canScrollForward)
+                    .verticalScroll(editorScroll)
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 SheetHeading(
@@ -513,46 +547,39 @@ private fun EntryEditorSheet(
                     title = if (current == null) "Add $noun" else "Edit $noun",
                 )
                 OutlinedTextField(
-                    value = entry.name,
-                    onValueChange = {
-                        entry = entry.copy(name = it)
-                        issue = null
-                    },
+                    state = nameState,
                     label = { Text("Name") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = PanelShape,
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                 )
                 OutlinedTextField(
-                    value = entry.what,
-                    onValueChange = { entry = entry.copy(what = it) },
+                    state = whatState,
                     label = { Text("What belongs") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = PanelShape,
-                    minLines = 2,
+                    lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 2),
                 )
                 OutlinedTextField(
-                    value = entry.notFor,
-                    onValueChange = { entry = entry.copy(notFor = it) },
+                    state = notForState,
                     label = { Text("Not for") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = PanelShape,
-                    minLines = 2,
+                    lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 2),
                 )
                 OutlinedTextField(
-                    value = examples,
-                    onValueChange = { examples = it },
+                    state = examplesState,
                     label = { Text("Examples") },
                     supportingText = { Text("Separate app names with commas.") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = PanelShape,
                 )
-                EditorSwitch("Enabled", "Include this $noun when sorting.", entry.enabled) {
-                    entry = entry.copy(enabled = it)
+                EditorSwitch("Enabled", "Include this $noun when sorting.", enabled) {
+                    enabled = it
                     issue = null
                 }
-                EditorSwitch("Always keep separate", "Keep this folder even if it has only a few apps.", entry.pinned) {
-                    entry = entry.copy(pinned = it)
+                EditorSwitch("Always keep separate", "Keep this folder even if it has only a few apps.", pinned) {
+                    pinned = it
                 }
             }
             issue?.let {
@@ -565,28 +592,33 @@ private fun EntryEditorSheet(
             }
             SheetActionFooter {
                 if (current != null) {
-                    TextButton(onClick = { confirmDelete = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { confirmDelete = true }, shapes = ButtonDefaults.shapes()) {
+                        Text("Delete", color = MaterialTheme.colorScheme.error)
+                    }
                 } else {
-                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
                 }
                 Button(
                     onClick = {
                         issue =
                             onChange(
-                                entry.copy(
-                                    name = entry.name.trim(),
-                                    what = entry.what.trim(),
-                                    notFor = entry.notFor.trim(),
+                                initial.copy(
+                                    name = nameState.text.toString().trim(),
+                                    what = whatState.text.toString().trim(),
+                                    notFor = notForState.text.toString().trim(),
                                     examples =
-                                        examples
+                                        examplesState.text
+                                            .toString()
                                             .split(',')
                                             .map { it.trim() }
                                             .filter { it.isNotEmpty() }
                                             .distinct(),
+                                    enabled = enabled,
+                                    pinned = pinned,
                                 ),
                             )
                     },
-                    enabled = entry.name.isNotBlank(),
+                    enabled = nameState.text.toString().isNotBlank(),
                     shapes = ButtonDefaults.shapes(),
                 ) { Text(if (current == null) "Add $noun" else "Done") }
             }
@@ -605,12 +637,17 @@ private fun EntryEditorSheet(
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        confirmDelete = false
-                        issue = onChange(null)
-                    }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                    TextButton(
+                        onClick = {
+                            confirmDelete = false
+                            issue = onChange(null)
+                        },
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                 },
-                dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+                dismissButton = {
+                    TextButton(onClick = { confirmDelete = false }, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+                },
             )
         }
     }
