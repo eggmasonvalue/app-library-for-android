@@ -731,21 +731,14 @@ private fun LibraryActions(
     scrollBehavior: FloatingToolbarScrollBehavior?,
     modifier: Modifier = Modifier,
 ) {
-    val baseColors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()
-    val colors =
-        if (supportsBackdropBlur()) {
-            baseColors.copy(toolbarContainerColor = baseColors.toolbarContainerColor.copy(alpha = 0.82f))
-        } else {
-            baseColors
-        }
+    val colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()
     HorizontalFloatingToolbar(
         expanded = true,
         modifier =
             modifier
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                 .navigationBarsPadding()
-                .padding(bottom = FloatingToolbarDefaults.ScreenOffset)
-                .frostedBackdrop(radius = 24.dp, shape = CircleShape),
+                .padding(bottom = FloatingToolbarDefaults.ScreenOffset),
         colors = colors,
         scrollBehavior = scrollBehavior,
         floatingActionButton = {

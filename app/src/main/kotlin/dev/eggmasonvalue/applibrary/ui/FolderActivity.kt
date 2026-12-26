@@ -92,8 +92,8 @@ private const val EXIT_ANIMATION_MS = 140L
 
 private const val PANEL_RIM_AGSL = """
     uniform float2 resolution;
-    uniform half4 topColor;
-    uniform half4 bottomColor;
+    layout(color) uniform half4 topColor;
+    layout(color) uniform half4 bottomColor;
     half4 main(float2 coord) {
         float2 uv = coord / max(resolution, float2(1.0));
         float diag = clamp(uv.x * 0.35 + uv.y * 0.65, 0.0, 1.0);
