@@ -154,9 +154,8 @@ internal fun RefineSheet(
         if (!previewing) return@LaunchedEffect
         val folderName = folderNameState.text.toString()
         val prompt = promptState.text.toString()
-        val needsCloudProvider = refresh != null || editPrompt != null || mode == RefineMode.CREATE_CATEGORY
-        if (needsCloudProvider && !settingsStore.state.value.isConfigured()) {
-            issue = PreviewIssue("Set up a decision provider to match apps to your description.", needsSettings = true)
+        if (!settingsStore.state.value.isConfigured()) {
+            issue = PreviewIssue("Add your Gemini API key in Settings to preview changes.", needsSettings = true)
         } else {
             try {
                 preview =
@@ -181,7 +180,7 @@ internal fun RefineSheet(
                 throw e
             } catch (e: Exception) {
                 val rejected = (e as? DecisionException)?.httpCode in setOf(401, 403)
-                val missing = e is IllegalStateException && e.message?.startsWith("Configure a decision provider in Settings") == true
+                val missing = e is IllegalStateException && e.message?.startsWith("Add your Gemini API key in Settings") == true
                 issue = PreviewIssue(e.message ?: "Could not preview changes. Try again.", needsSettings = rejected || missing)
             }
         }
@@ -417,7 +416,7 @@ private fun RefineInput(
             issue?.let { failure ->
                 item("issue") {
                     NoticeCard(
-                        title = if (failure.needsSettings) "Check your decision provider" else "Couldn't make a preview",
+                        title = if (failure.needsSettings) "Check your Gemini API key" else "Couldn't make a preview",
                         message = failure.message.errorSummary(),
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         error = !failure.needsSettings,
@@ -549,12 +548,6 @@ private fun PreviewContent(
                                 it > 0
                             }?.let { "${selected.size} of $it app suggestions selected" }
                     SheetHeading("Preview changes", title, count)
-                    val colors = MaterialTheme.colorScheme
-                    StatusPill(
-                        if (preview.usedCloud) "Decision model" else "On-device · 0 cloud tokens",
-                        colors.tertiaryContainer,
-                        colors.onTertiaryContainer,
-                    )
                     if (preview.mode == RefineMode.CREATE_CATEGORY) {
                         Text("This won't move apps out of their automatic folders.", style = MaterialTheme.typography.bodyMedium)
                     }

@@ -18,49 +18,190 @@ import java.util.concurrent.ConcurrentLinkedQueue
 
 class RefinerTest {
     @Test
-    fun `parses all six operation schemas from fenced JSON`() {
-        val raw =
-            """
-            ```json
-            {"ops":[
-                {"type":"MoveApps","appMentions":["Navi","Zeta"],"targetCategory":"Banking"},
-                {"type":"RenameCategory","from":"Money","to":"Finance"},
-                {"type":"MergeCategories","sources":["Music","Video"],"targetName":"Media"},
-                {"type":"DeleteCategory","name":"News","redistribute":false},
-                {"type":"SelectByCriteria","query":"UPI apps","targetCategory":"Payments"},
-                {"type":"SplitCategory","sourceCategory":"Media","newBuckets":[
-                    {"name":"Video","criteria":"watch"},{"name":"Music","criteria":"listen"}
-                ]}
-            ]}
-            ```
-            """.trimIndent()
+    fun `pre-parser slices candidate clauses names and matched apps cleanly`() {
         assertEquals(
-            listOf(
-                RefineOp.MoveApps(listOf("Navi", "Zeta"), "Banking"),
-                RefineOp.RenameCategory("Money", "Finance"),
-                RefineOp.MergeCategories(listOf("Music", "Video"), "Media"),
-                RefineOp.DeleteCategory("News", redistribute = false),
-                RefineOp.SelectByCriteria("UPI apps", "Payments"),
-                RefineOp.SplitCategory("Media", listOf(BucketSpec("Video", "watch"), BucketSpec("Music", "listen"))),
-            ),
-            parseOpsJson(raw, RefineMode.REFINE, "unused"),
+            listOf("Move WhatsApp and Signal to Social"),
+            splitCandidateClauses("Move WhatsApp and Signal to Social"),
         )
+        assertEquals(
+            listOf("Merge Shopping and Food into Retail", "delete Games"),
+            splitCandidateClauses("Merge Shopping and Food into Retail, and delete Games"),
+        )
+        assertEquals(
+            listOf("Rename Finance to Money", "move Navi to Money"),
+            splitCandidateClauses("Rename Finance to Money; move Navi to Money"),
+        )
+
+        val splitNames = extractCandidateNames("Split Media into Video, Music, and Reading")
+        assertTrue(listOf("Video", "Music", "Reading").all { it in splitNames })
+
+        val languageNames = extractCandidateNames("Move language-learning apps into a new Languages folder")
+        assertTrue("Languages" in languageNames)
+
+        val matched = findMatchedApps("Move Navi and Zeta to Finance", listOf(navi, zeta, video, music))
+        assertEquals(listOf(navi.key, zeta.key), matched.map { it.key })
     }
 
     @Test
-    fun `rejects invalid fields and falls back to a short overlapping category`() {
-        val raw = """{"ops":[{"type":"MoveApps","appMentions":[],"targetCategory":" "}]}"""
-        val prompt = "Create a folder for Indian UPI apps!"
-        assertEquals(emptyList<RefineOp>(), parseOpsJson(raw, RefineMode.REFINE, prompt))
+    fun `decision parser handles all single ops multi-op fan-out false splits and nickname fallback`() {
+        val current =
+            Library(
+                listOf(
+                    Category("Finance", setOf(navi.key)),
+                    Category("Media", setOf(video.key, music.key)),
+                    Category("Games", setOf(zeta.key)),
+                    Category("Shopping", emptySet()),
+                    Category("Food", emptySet()),
+                ),
+                42,
+            )
+        val profiles = listOf(navi, zeta, video, music)
+
+        // 1. Single-op Split with compound bucket deduplication.
+        val splitReq = buildRefineDecisionRequest("Split Media into Video, Music, and Reading", current, profiles)
+        assertTrue("is_multi_op" !in splitReq.questions)
+        val mediaId = splitReq.folders.first { it.name == "Media" }.id
+        val splitAnswers =
+            buildMap {
+                put("w_valid", Answer.NoulAnswer(0.99, 0.99))
+                put("w_op", choice("split_folder"))
+                put("w_has_src", Answer.NoulAnswer(0.98, 0.98))
+                put("w_src", choice(mediaId))
+                splitReq.whole.candidateNames.forEachIndexed { i, text ->
+                    val isBucket = text in setOf("Video", "Music", "Reading", "Video, Music, and Reading")
+                    put("w_b_$i", Answer.NoulAnswer(if (isBucket) 0.95 else 0.02, 0.95))
+                }
+            }
+        val splitOps = assembleRefineOps(splitReq, splitAnswers)
+        val splitOp = splitOps.single() as RefineOp.SplitCategory
+        assertEquals("Media", splitOp.sourceCategory)
+        assertEquals(listOf("Video", "Music", "Reading"), splitOp.newBuckets.map { it.name })
+
+        // 2. Multi-op fan-out: Merge + Delete in one request.
+        val multiReq =
+            buildRefineDecisionRequest("Merge Shopping and Food into Retail, and delete Games without redistributing", current, profiles)
+        assertTrue("is_multi_op" in multiReq.questions)
+        assertEquals(2, multiReq.clauses.size)
+        val shopId = multiReq.folders.first { it.name == "Shopping" }.id
+        val foodId = multiReq.folders.first { it.name == "Food" }.id
+        val gamesId = multiReq.folders.first { it.name == "Games" }.id
+        val retailIdx = multiReq.clauses[0].candidateNames.indexOf("Retail")
+        assertTrue(retailIdx >= 0)
+        val multiAnswers =
+            mapOf(
+                "is_multi_op" to Answer.NoulAnswer(0.98, 0.98),
+                "c0_valid" to Answer.NoulAnswer(0.99, 0.99),
+                "c0_op" to choice("merge_folders"),
+                "c0_m_$shopId" to Answer.NoulAnswer(0.97, 0.97),
+                "c0_m_$foodId" to Answer.NoulAnswer(0.96, 0.96),
+                "c0_new_stated" to Answer.NoulAnswer(0.95, 0.95),
+                "c0_new" to choice("n$retailIdx"),
+                "c1_valid" to Answer.NoulAnswer(0.99, 0.99),
+                "c1_op" to choice("delete_folder"),
+                "c1_has_src" to Answer.NoulAnswer(0.98, 0.98),
+                "c1_src" to choice(gamesId),
+                "c1_no_redist" to Answer.NoulAnswer(0.92, 0.92),
+            )
         assertEquals(
-            listOf(RefineOp.SelectByCriteria(prompt, "Indian UPI", exclusiveMove = false)),
-            parseOpsJson(raw, RefineMode.CREATE_CATEGORY, prompt),
+            listOf(
+                RefineOp.MergeCategories(listOf("Shopping", "Food"), "Retail"),
+                RefineOp.DeleteCategory("Games", redistribute = false),
+            ),
+            assembleRefineOps(multiReq, multiAnswers),
         )
-        val selection = """{"ops":[{"type":"SelectByCriteria","query":"UPI","targetCategory":"UPI","createIfMissing":false}]}"""
+
+        // 3. False clause split guard: is_multi_op < 0.5 falls back to whole prompt.
+        val falseSplitReq = buildRefineDecisionRequest("Put watch and call apps in Media", current, profiles)
+        val falseSplitAnswers =
+            mapOf(
+                "is_multi_op" to Answer.NoulAnswer(0.04, 0.96),
+                "w_valid" to Answer.NoulAnswer(0.95, 0.95),
+                "w_op" to choice("select_by_criteria"),
+                "w_tgt_exists" to Answer.NoulAnswer(0.96, 0.96),
+                "w_tgt" to choice(mediaId),
+                "w_overlap" to Answer.NoulAnswer(0.05, 0.95),
+            )
         assertEquals(
-            listOf(RefineOp.SelectByCriteria("UPI", "UPI", exclusiveMove = false)),
-            parseOpsJson(selection, RefineMode.CREATE_CATEGORY, prompt),
+            listOf(RefineOp.SelectByCriteria("Put watch and call apps in Media", "Media", createIfMissing = false, exclusiveMove = true)),
+            assembleRefineOps(falseSplitReq, falseSplitAnswers),
         )
+
+        // 4. MoveApps with nickname (no local match) carries unresolvedPrompt for targeted Noul resolution.
+        val nicknameReq = buildRefineDecisionRequest("Move GPay to Finance", current, profiles)
+        val financeId = nicknameReq.folders.first { it.name == "Finance" }.id
+        val nicknameAnswers =
+            mapOf(
+                "w_valid" to Answer.NoulAnswer(0.97, 0.97),
+                "w_op" to choice("move_apps"),
+                "w_tgt_exists" to Answer.NoulAnswer(0.98, 0.98),
+                "w_tgt" to choice(financeId),
+            )
+        assertEquals(
+            listOf(
+                RefineOp.MoveApps(
+                    appMentions = emptyList(),
+                    targetCategory = "Finance",
+                    createIfMissing = false,
+                    appKeys = emptyList(),
+                    unresolvedPrompt = "Move GPay to Finance",
+                ),
+            ),
+            assembleRefineOps(nicknameReq, nicknameAnswers),
+        )
+
+        // 5. Mixed verbatim + nickname move keeps local key AND escalates unmatched via Companion Noul.
+        val mixedReq = buildRefineDecisionRequest("Move Navi and Google Pay to Finance", current, profiles)
+        val mixedAnswers =
+            mapOf(
+                "w_valid" to Answer.NoulAnswer(0.98, 0.98),
+                "w_op" to choice("move_apps"),
+                "w_tgt_exists" to Answer.NoulAnswer(0.98, 0.98),
+                "w_tgt" to choice(financeId),
+                "w_a_0" to Answer.NoulAnswer(0.99, 0.99),
+                "w_unmatched_app" to Answer.NoulAnswer(0.95, 0.95),
+            )
+        assertEquals(
+            listOf(
+                RefineOp.MoveApps(
+                    appMentions = listOf(navi.label),
+                    targetCategory = "Finance",
+                    createIfMissing = false,
+                    appKeys = listOf(navi.key),
+                    unresolvedPrompt = "Move Navi and Google Pay to Finance",
+                ),
+            ),
+            assembleRefineOps(mixedReq, mixedAnswers),
+        )
+
+        // 6. Chained multi-op tracks virtual renames/merges so clause 2 targets the newly created folder even if model picks the old one.
+        val chainedReq = buildRefineDecisionRequest("Merge Shopping and Food into Retail, then move Navi to Retail", current, profiles)
+        val chainedAnswers =
+            mapOf(
+                "is_multi_op" to Answer.NoulAnswer(0.98, 0.98),
+                "c0_valid" to Answer.NoulAnswer(0.99, 0.99),
+                "c0_op" to choice("merge_folders"),
+                "c0_m_$shopId" to Answer.NoulAnswer(0.97, 0.97),
+                "c0_m_$foodId" to Answer.NoulAnswer(0.96, 0.96),
+                "c0_new_stated" to Answer.NoulAnswer(0.95, 0.95),
+                "c0_new" to choice("n${chainedReq.clauses[0].candidateNames.indexOf("Retail")}"),
+                "c1_valid" to Answer.NoulAnswer(0.99, 0.99),
+                "c1_op" to choice("move_apps"),
+                "c1_tgt_exists" to Answer.NoulAnswer(0.90, 0.90),
+                "c1_tgt" to choice(shopId),
+                "c1_a_0" to Answer.NoulAnswer(0.99, 0.99),
+                "c1_unmatched_app" to Answer.NoulAnswer(0.02, 0.98),
+            )
+        assertEquals(
+            listOf(
+                RefineOp.MergeCategories(listOf("Shopping", "Food"), "Retail"),
+                RefineOp.MoveApps(listOf(navi.label), "Retail", createIfMissing = true, appKeys = listOf(navi.key)),
+            ),
+            assembleRefineOps(chainedReq, chainedAnswers),
+        )
+
+        // 7. Companion Noul rejects invalid/out-of-scope prompts.
+        val invalidReq = buildRefineDecisionRequest("what is the weather today?", current, profiles)
+        assertEquals(emptyList<RefineOp>(), assembleRefineOps(invalidReq, mapOf("w_valid" to Answer.NoulAnswer(0.02, 0.98))))
     }
 
     @Test
@@ -84,7 +225,6 @@ class RefinerTest {
                     RefineOp.MergeCategories(listOf("finance", "banking"), "Payments"),
                     RefineOp.MoveApps(listOf("NAVI", "zeta"), "payments"),
                 )
-            assertFalse(preview.usedCloud)
             assertEquals(listOf("Mine" to "Personal"), preview.renamedCategories)
             assertEquals(listOf("Payments"), preview.addedCategories)
             assertEquals(listOf("Money", "Banking"), preview.removedCategories)
@@ -100,7 +240,6 @@ class RefinerTest {
     fun `exclusive selection previews confident and both types of borderline app`() =
         runBlocking {
             val preview = execute(base, RefineOp.SelectByCriteria("UPI", "Payments"), client = selectionClient())
-            assertTrue(preview.usedCloud)
             assertEquals(setOf(navi.key), preview.proposedLibrary["Payments"]?.apps)
             assertEquals(
                 mapOf(navi.key to true, zeta.key to false, video.key to false),
@@ -263,7 +402,6 @@ class RefinerTest {
                 runBlocking { execute(current, RefineOp.RenameCategory("Misc", "personal")) }
             }
             val removed = execute(current, RefineOp.DeleteCategory("personal"), RefineOp.DeleteCategory("misc", redistribute = false))
-            assertFalse(removed.usedCloud)
             assertTrue(removed.proposedLibrary.allCategories.isEmpty())
         }
 

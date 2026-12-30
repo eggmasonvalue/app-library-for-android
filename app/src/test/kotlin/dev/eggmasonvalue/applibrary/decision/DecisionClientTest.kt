@@ -1,6 +1,5 @@
 package dev.eggmasonvalue.applibrary.decision
 
-import dev.eggmasonvalue.applibrary.settings.Provider
 import dev.eggmasonvalue.applibrary.settings.Settings
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -105,66 +104,6 @@ class DecisionClientTest {
     }
 
     @Test
-    fun clefRequestUsesStringStateAndProviderCriteriaKeys() {
-        val request = buildClefRequest(state, questions, "clef-flash")
-        assertEquals("clef-flash", request.getString("model"))
-        assertEquals(state.toString(), request.get("state"))
-        assertFalse(request.has("input"))
-        val encoded = request.getJSONObject("questions")
-        val criteria = encoded.getJSONObject("is_finance").getJSONObject("criteria")
-        assertEquals("Banking, payments, loans, or investing", criteria.getString("true"))
-        assertEquals("Unrelated to finance", criteria.getString("false"))
-        assertEquals(2, criteria.length())
-        assertFalse(encoded.getJSONObject("no_criteria").has("criteria"))
-        assertChoiceAndScoreRequest(encoded)
-    }
-
-    @Test
-    fun clefParsesWrappedMixedResponse() {
-        val response = JSONObject(CLEF_RESPONSE)
-        val result = parseClefResponse(response, model = "clef", latencyMs = 317)
-        assertEquals("clef-flash", result.model)
-        assertEquals(111, result.inputTokens)
-        assertEquals(317L, result.latencyMs)
-        assertEquals(
-            mapOf(
-                "is_finance" to Answer.NoulAnswer(0.25, 0.75),
-                "category" to Answer.ChoiceAnswer("travel", mapOf("travel" to 0.75, "finance" to 0.25), 0.75),
-                "relevance" to Answer.ScoreAnswer(0.25, listOf(0.75, 0.25), 0.75),
-            ),
-            result.answers,
-        )
-    }
-
-    @Test
-    fun clefAcceptsUnwrappedResultWithoutUsageOrModel() {
-        val result = JSONObject(CLEF_RESPONSE).getJSONObject("result")
-        result.remove("model")
-        result.remove("usage")
-        val parsed = parseClefResponse(result, model = "clef", latencyMs = 0)
-        assertEquals("clef", parsed.model)
-        assertEquals(0, parsed.inputTokens)
-        assertEquals(3, parsed.answers.size)
-    }
-
-    @Test
-    fun clefRejectsFailedAndMalformedEnvelopes() {
-        val error =
-            assertThrows(DecisionException::class.java) {
-                parseClefResponse(
-                    JSONObject("""{"success":false,"errors":[{"code":10000,"message":"Authentication error"}],"result":null}"""),
-                    "clef",
-                    0,
-                )
-            }
-        assertEquals("Cloudflare Workers AI: 10000: Authentication error", error.message)
-        assertFalse(error.retryable)
-        for (body in listOf("""{"success":false}""", """{"success":true,"errors":[{}]}""", """{"result":[]}""")) {
-            assertThrows(DecisionException::class.java) { parseClefResponse(JSONObject(body), "clef", 0) }
-        }
-    }
-
-    @Test
     fun retryAfterAcceptsNonnegativeWholeSeconds() {
         assertEquals(60L, parseRetryAfterSeconds(" 60 "))
         assertEquals(0L, parseRetryAfterSeconds("0"))
@@ -185,19 +124,12 @@ class DecisionClientTest {
     }
 
     @Test
-    fun settingsFactorySelectsProvidersAndLimits() {
+    fun settingsFactoryReturnsGeminiDecisionClientAndLimits() {
         val gemini = DecisionClient.forSettings(Settings())
-        val clef = DecisionClient.forSettings(Settings(provider = Provider.CLOUDFLARE_CLEF))
-        val flash = DecisionClient.forSettings(Settings(provider = Provider.CLOUDFLARE_CLEF_FLASH))
         assertTrue(gemini is GeminiDecisionClient)
-        assertTrue(clef is CloudflareClefClient)
-        assertTrue(flash is CloudflareClefClient)
         assertEquals(1_000, gemini.maxQuestionsPerRequest)
-        for (client in listOf(clef, flash)) assertEquals(64, client.maxQuestionsPerRequest)
-        for (client in listOf(gemini, clef, flash)) {
-            assertEquals(255, client.maxOptionsPerChoice)
-            assertEquals(12, client.recommendedBatchSize)
-        }
+        assertEquals(255, gemini.maxOptionsPerChoice)
+        assertEquals(12, gemini.recommendedBatchSize)
     }
 
     private fun assertChoiceAndScoreRequest(encoded: JSONObject) {
@@ -238,23 +170,6 @@ class DecisionClientTest {
                 "total_input_tokens":245,
                 "input_tokens_by_modality":[{"modality":"text","tokens":245}],
                 "total_output_tokens":0
-              }
-            }
-            """.trimIndent()
-
-        val CLEF_RESPONSE =
-            """
-            {
-              "success": true,
-              "errors": [],
-              "result": {
-                "model": "clef-flash",
-                "answers": {
-                  "is_finance": {"type":"noul","noul":0.25},
-                  "category": {"type":"choice","choice":"travel","probabilities":{"travel":0.75,"finance":0.25},"confidence":0.75},
-                  "relevance": {"type":"score","score":0.25,"probabilities":{"1":0.25,"0":0.75},"confidence":0.75}
-                },
-                "usage": {"input_tokens":111,"output_tokens":0}
               }
             }
             """.trimIndent()

@@ -1,6 +1,5 @@
 package dev.eggmasonvalue.applibrary.decision
 
-import dev.eggmasonvalue.applibrary.settings.Provider
 import dev.eggmasonvalue.applibrary.settings.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -82,20 +81,7 @@ interface DecisionClient {
         decide(JSONObject().put("value", "ready"), mapOf("ready" to Question.Noul("Is value equal to ready?")))
 
     companion object {
-        fun forSettings(settings: Settings): DecisionClient =
-            when (settings.provider) {
-                Provider.GEMINI_DECISION_2 -> {
-                    GeminiDecisionClient(settings.geminiApiKey.trim())
-                }
-
-                Provider.CLOUDFLARE_CLEF, Provider.CLOUDFLARE_CLEF_FLASH -> {
-                    CloudflareClefClient(
-                        accountId = settings.cloudflareAccountId.trim(),
-                        apiToken = settings.cloudflareApiToken.trim(),
-                        model = settings.provider.id,
-                    )
-                }
-            }
+        fun forSettings(settings: Settings): DecisionClient = GeminiDecisionClient(settings.geminiApiKey.trim())
     }
 }
 
@@ -109,18 +95,17 @@ internal fun DecisionClient.validateQuestions(questions: Map<String, Question>) 
     }
 }
 
-internal fun encodeQuestions(
-    questions: Map<String, Question>,
-    trueKey: String,
-    falseKey: String,
-): JSONObject =
+internal fun encodeQuestions(questions: Map<String, Question>): JSONObject =
     JSONObject().apply {
         for ((id, question) in questions) {
             val json = JSONObject().put("instructions", question.instructions)
             when (question) {
                 is Question.Noul -> {
                     json.put("type", "noul")
-                    val criteria = JSONObject().put(trueKey, question.trueCriteria).put(falseKey, question.falseCriteria)
+                    val criteria =
+                        JSONObject()
+                            .put("true_description", question.trueCriteria)
+                            .put("false_description", question.falseCriteria)
                     if (criteria.length() > 0) json.put("criteria", criteria)
                 }
 
@@ -136,15 +121,12 @@ internal fun encodeQuestions(
         }
     }
 
-internal fun JSONObject.readAnswers(noulHasConfidence: Boolean): Map<String, Answer> =
+internal fun JSONObject.readAnswers(): Map<String, Answer> =
     keys().asSequence().associateWith { id ->
         val answer = getJSONObject(id)
         when (answer.getString("type")) {
             "noul" -> {
-                val probability = answer.getDouble("noul")
-                // Clef does not report noul confidence; use the probability of the likelier outcome.
-                val confidence = if (noulHasConfidence) answer.getDouble("confidence") else maxOf(probability, 1 - probability)
-                Answer.NoulAnswer(probability, confidence)
+                Answer.NoulAnswer(answer.getDouble("noul"), answer.getDouble("confidence"))
             }
 
             "choice" -> {
@@ -228,7 +210,7 @@ internal suspend fun postDecision(
                     }
                 }
             } catch (_: IOException) {
-                throw DecisionException("Could not reach the decision provider", retryable = true)
+                throw DecisionException("Could not reach Gemini Decision 2", retryable = true)
             }
         if (response.code in 200..299) {
             val latencyMs = (System.nanoTime() - started) / 1_000_000

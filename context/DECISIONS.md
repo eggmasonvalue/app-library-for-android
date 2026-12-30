@@ -14,9 +14,9 @@ Status: active | superseded by <date/title>
 
 Context: The owner developed and tested App Library on a Pixel 10 and wants to share it with friends. Pixel 10 is the verified device, not a hardware requirement.
 
-Decision: Target Android 17 (`minSdk` 37) and distribute by sideloading. Widgets require a launcher that supports Remote Compose DrawInstructions v7+. Friends with ML Kit GenAI Prompt API support can use on-device text parsing; Create my category can pass the request directly to the cloud decision model without it.
+Decision: Target Android 17 (`minSdk` 37) and distribute by sideloading. Widgets require a launcher that supports Remote Compose DrawInstructions v7+. Sorting, Create my category, and Refine with text all run against Gemini Decision 2 with no on-device ML Kit requirement (amended 2026-12-30).
 
-Tradeoff: No Play Store distribution or legacy-SDK support. Refine with text requires Prompt API support, and exact home-grid alignment for the bare widget looks is calibrated to Pixel Launcher.
+Tradeoff: No Play Store distribution or legacy-SDK support. Exact home-grid alignment for the bare widget looks is calibrated to Pixel Launcher.
 
 Status: active
 
@@ -208,7 +208,7 @@ Context: A read-only audit of the owner's Pixel 10 (214 unique launcher packages
 - On-device manifest audit of all 214 APKs measured strong signal coverage without any network scraping: non-boilerplate activity/service `componentHints` (99.1%), `intentCapabilities` (81.8%, e.g. `ACTION_VIEW:upi`, `MediaBrowserService`, `VpnService`, `HostApduService`), filtered `semanticPermissions` (74.8%), App Link & WebAPK domains (66.4% overall and 100% of all 21 Chrome WebAPKs), static `android.app.shortcuts` XML (33.2%), and non-generic `ApplicationInfo.category` (17.8%). `descriptionRes` (0.5%) and Android 17 `AppFunctions` (3.3%, system-gated `EXECUTE_APP_FUNCTIONS`, <https://developer.android.com/ai/appfunctions>) were too sparse.
 - System One decision models — Gemini Decision 1 (<https://blog.google/innovation-and-ai/technology/developers-tools/gemini-decisions-api/>, <https://aistudio.google.com/docs/rate-limits>) and Cloudflare Clef (<https://developers.cloudflare.com/workers-ai/models/clef/>, <https://developers.cloudflare.com/workers-ai/platform/pricing/>) — evaluate parallel typed questions (`noul`, `choice`, `score`) in a single pass with zero output tokens and calibrated probabilities, both with generous free tiers.
 
-Decision: Replace Gemini Nano v4 in the categorisation pipeline with a pure System One decision-model architecture (see `context/V2_PLAN.md`):
+Decision: Replace Gemini Nano v4 in the categorisation pipeline with a pure System One decision-model architecture:
 
 - **Rich on-device signals:** Extract `AppProfile` + deterministic `OsFacts` from `PackageManager`, binary `AndroidManifest.xml`, WebAPK meta-data and static `shortcuts.xml` (never dynamic/personal shortcuts), cached on disk per package version. Use `PackageManager.parseAndroidManifest` over the base and installed split APKs: on the Pixel 10, cookie-0 `openXmlResourceParser("AndroidManifest.xml")` searched splits in reverse order and read Play Store density split stubs, missing intents, domains and shortcuts. The pipeline requires `INTERNET` and `QUERY_ALL_PACKAGES`.
 - **Thin dual-provider client:** Support both **Gemini Decision 2** (`gemini-decision-2`, migrated from `gemini-decision-1` with legacy settings mapping) and **Cloudflare Clef** (`clef` 27B / `clef-flash` 9B) behind one `DecisionClient` interface with bounded concurrency and HTTP 429/5xx retry.
@@ -225,5 +225,22 @@ Tradeoff: Categorisation now requires internet access, a user-supplied API key, 
 - **Hybrid Nano v4 taxonomy + decision-model placement:** Keeps Nano's foreground bottleneck and produces overlapping, uncalibrated category boundaries.
 - **Play Store HTML scraping:** Unofficial, brittle, and unnecessary given on-device manifest signals plus cloud model world knowledge.
 - **Build-time hardcoded API keys (`local.properties`):** The owner prefers editing keys and switching providers in-app.
+
+Status: amended by 2026-12-30 — Gemini Decision 2 everywhere: drop Cloudflare Clef and Gemini Nano
+
+## 2026-12-30 — Gemini Decision 2 everywhere: drop Cloudflare Clef and Gemini Nano
+
+Context: In owner evaluations, Gemini Decision 2 (`gemini-decision-2`, free tier 200 RPM / 50K TPM / 10K RPD, <https://ai.google.dev/gemini-api/docs/rate-limits#gemini-decision-2>) consistently outperformed Cloudflare Clef at lower cost, leaving no reason to carry a second provider. Meanwhile, keeping ML Kit GenAI Prompt API (`com.google.mlkit:genai-prompt`) solely to parse short Refine sentences into JSON added an extra runtime, AICore/device gating, model-download setup UI, and generative-JSON fragility for a task that requires no text generation — only closed-set routing plus selecting verbatim spans already written in the user's prompt.
+
+Decision:
+
+- **Single provider (`GeminiDecisionClient`):** Remove `CloudflareClefClient`, the `Provider` enum, and Cloudflare settings/UI with no backwards-compatibility shims; `Settings` stores only the Android Keystore-wrapped `geminiApiKey`.
+- **Replace Gemini Nano with `DecisionIntentParser` (`library/RefineParser.kt`):** Drop `com.google.mlkit:genai-prompt`, `NanoIntentParser`, `NanoChecklistRow`, and the `"On-device · 0 cloud tokens"` preview pill. Implement Refine intent parsing with System One patterns (<https://docs.typesafe.ai/patterns>):
+  - Deterministic Kotlin pre-parser slices high-recall verbatim candidate folder/bucket spans (quoted text, post-preposition list chunks, 1–3 word windows), candidate clause splits, and locally matched installed apps.
+  - A single speculative fan-out call to `gemini-decision-2` evaluates `valid_edit` (Companion Noul), `op` (`Choice`), existing folder choices/merge-source Nouls, pre-parsed candidate name `Choice` + split-bucket Nouls, per-matched-app Nouls + `unmatched_app` Companion Noul (for nicknames/typos), overlap/redistribution flags, and—when candidate clauses exist—`is_multi_op` plus per-clause bundles in parallel.
+  - Pure Kotlin assembles typed `RefineOp`s, tracks virtual renames/merges across multi-op clauses so chained references (e.g. `"Merge A and B into C, then move App to C"`) resolve cleanly, and escalates unmatched named apps via a targeted 1-question app-mention Noul.
+  - Keep `Refiner` full-library scan batching at `recommendedBatchSize = 12` to stay smooth under the 50K TPM free-tier ceiling.
+
+Tradeoff: Refine with text now requires internet access and a Gemini API key (same as sorting and Create folder) and depends on candidate-span slicing catching new folder names from the prompt. In exchange, the app runs on one model runtime, drops the beta ML Kit dependency and Nano download flow, and works on any Android 17 device. Verified live on the owner's Pixel 10 across 12 core + chained multi-op + nickname + false-split Refine scenarios (all passing without mutating `library.json`).
 
 Status: active

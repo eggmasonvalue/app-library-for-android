@@ -2,7 +2,7 @@ package dev.eggmasonvalue.applibrary.decision
 
 import org.json.JSONObject
 
-private const val GEMINI_MODEL = "gemini-decision-2"
+internal const val GEMINI_DECISION_MODEL = "gemini-decision-2"
 private const val GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions"
 
 class GeminiDecisionClient(
@@ -35,9 +35,9 @@ internal fun buildGeminiRequest(
     questions: Map<String, Question>,
 ): JSONObject =
     JSONObject()
-        .put("model", GEMINI_MODEL)
+        .put("model", GEMINI_DECISION_MODEL)
         .put("input", state.toString())
-        .put("questions", encodeQuestions(questions, "true_description", "false_description"))
+        .put("questions", encodeQuestions(questions))
 
 internal fun parseGeminiResponse(
     response: JSONObject,
@@ -45,9 +45,9 @@ internal fun parseGeminiResponse(
 ): DecisionResult =
     parseDecisionResponse {
         DecisionResult(
-            answers = response.getJSONObject("answers").readAnswers(noulHasConfidence = true),
+            answers = response.getJSONObject("answers").readAnswers(),
             inputTokens = response.getJSONObject("usage").getInt("total_input_tokens"),
-            model = GEMINI_MODEL,
+            model = GEMINI_DECISION_MODEL,
             latencyMs = latencyMs,
         )
     }
