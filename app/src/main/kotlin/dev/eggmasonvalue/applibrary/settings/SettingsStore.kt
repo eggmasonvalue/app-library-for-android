@@ -17,38 +17,12 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-enum class Provider(
-    val id: String,
-    val label: String,
-) {
-    GEMINI_DECISION_2("gemini-decision-2", "Gemini Decision 2"),
-    CLOUDFLARE_CLEF("clef", "Cloudflare Clef (27B)"),
-    CLOUDFLARE_CLEF_FLASH("clef-flash", "Cloudflare Clef-Flash (9B)"),
-}
-
-// Settings written before the Decision 2 migration stored "gemini-decision-1".
-internal fun parseProvider(storedId: String?): Provider =
-    Provider.entries.find { it.id == storedId }
-        ?: if (storedId == "gemini-decision-1") Provider.GEMINI_DECISION_2 else Provider.GEMINI_DECISION_2
-
 data class Settings(
-    val provider: Provider = Provider.GEMINI_DECISION_2,
     val geminiApiKey: String = "",
-    val cloudflareAccountId: String = "",
-    val cloudflareApiToken: String = "",
 ) {
-    fun isConfigured(p: Provider = provider): Boolean =
-        when (p) {
-            Provider.GEMINI_DECISION_2 -> {
-                geminiApiKey.isNotBlank()
-            }
+    fun isConfigured(): Boolean = geminiApiKey.isNotBlank()
 
-            Provider.CLOUDFLARE_CLEF, Provider.CLOUDFLARE_CLEF_FLASH -> {
-                cloudflareAccountId.isNotBlank() && cloudflareApiToken.isNotBlank()
-            }
-        }
-
-    override fun toString(): String = "Settings(provider=$provider, configured=${isConfigured()})"
+    override fun toString(): String = "Settings(configured=${isConfigured()})"
 }
 
 class SettingsStore(
@@ -63,12 +37,7 @@ class SettingsStore(
 
     @Synchronized
     fun save(settings: Settings) {
-        val json =
-            JSONObject()
-                .put("provider", settings.provider.id)
-                .put("geminiApiKey", encrypt(settings.geminiApiKey))
-                .put("cloudflareAccountId", settings.cloudflareAccountId)
-                .put("cloudflareApiToken", encrypt(settings.cloudflareApiToken))
+        val json = JSONObject().put("geminiApiKey", encrypt(settings.geminiApiKey))
         val tmp = File(file.path + ".tmp")
         try {
             tmp.writeText(json.toString())
@@ -83,12 +52,7 @@ class SettingsStore(
         if (!file.exists()) return Settings()
         return try {
             val json = JSONObject(file.readText())
-            Settings(
-                provider = parseProvider(json.optString("provider")),
-                geminiApiKey = decrypt(json.optString("geminiApiKey")),
-                cloudflareAccountId = json.optString("cloudflareAccountId"),
-                cloudflareApiToken = decrypt(json.optString("cloudflareApiToken")),
-            )
+            Settings(geminiApiKey = decrypt(json.optString("geminiApiKey")))
         } catch (_: Exception) {
             Log.w("AppLibrary", "Could not read settings; using defaults")
             Settings()

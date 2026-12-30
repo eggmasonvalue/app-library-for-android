@@ -10,6 +10,7 @@ import dev.eggmasonvalue.applibrary.decision.Answer
 import dev.eggmasonvalue.applibrary.decision.DecisionClient
 import dev.eggmasonvalue.applibrary.decision.DecisionException
 import dev.eggmasonvalue.applibrary.decision.DecisionResult
+import dev.eggmasonvalue.applibrary.decision.GEMINI_DECISION_MODEL
 import dev.eggmasonvalue.applibrary.decision.Question
 import dev.eggmasonvalue.applibrary.settings.Settings
 import dev.eggmasonvalue.applibrary.settings.SettingsStore
@@ -75,7 +76,7 @@ class Sorter(
         if (state.value is State.Running) return
         val settings = settingsStore.state.value
         if (!settings.isConfigured()) {
-            mutable.value = State.Failed("Configure an API key in Settings first.", needsSettings = true)
+            mutable.value = State.Failed("Add your Gemini API key in Settings first.", needsSettings = true)
             return
         }
         pendingSettings = settings
@@ -103,7 +104,7 @@ class Sorter(
                     clientFactory(settings),
                     onProgress = progress,
                     existingLibrary = { store.state.value },
-                    fallbackModel = settings.provider.id,
+                    fallbackModel = GEMINI_DECISION_MODEL,
                     started = started,
                 )
             currentCoroutineContext().ensureActive()
@@ -347,7 +348,7 @@ internal suspend fun runPlaceNew(
 private val DecisionClient.batchSize: Int
     get() =
         minOf(recommendedBatchSize, maxQuestionsPerRequest / 2).also {
-            require(it > 0) { "Decision provider must support two questions per app" }
+            require(it > 0) { "Decision client must support two questions per app" }
         }
 
 private fun definition(

@@ -1,12 +1,6 @@
 package dev.eggmasonvalue.applibrary.library
 
 import android.content.Context
-import com.google.mlkit.genai.prompt.Generation
-import com.google.mlkit.genai.prompt.GenerationConfig
-import com.google.mlkit.genai.prompt.ModelConfig
-import com.google.mlkit.genai.prompt.ModelPreference
-import com.google.mlkit.genai.prompt.TextPart
-import com.google.mlkit.genai.prompt.generateContentRequest
 import dev.eggmasonvalue.applibrary.apps.AppInspector
 import dev.eggmasonvalue.applibrary.apps.AppProfile
 import dev.eggmasonvalue.applibrary.apps.installedApps
@@ -16,7 +10,6 @@ import dev.eggmasonvalue.applibrary.decision.Question
 import dev.eggmasonvalue.applibrary.settings.Settings
 import dev.eggmasonvalue.applibrary.settings.SettingsStore
 import dev.eggmasonvalue.applibrary.widget.Widgets
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -26,13 +19,14 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import org.json.JSONTokener
 
 sealed interface RefineOp {
     data class MoveApps(
         val appMentions: List<String>,
         val targetCategory: String,
         val createIfMissing: Boolean = false,
+        val appKeys: List<String> = emptyList(),
+        val unresolvedPrompt: String? = null,
     ) : RefineOp
 
     data class RenameCategory(
@@ -93,7 +87,6 @@ data class RefinePreview(
     val mode: RefineMode,
     val ops: List<RefineOp>,
     val summary: String,
-    val usedCloud: Boolean,
     val addedCategories: List<String>,
     val removedCategories: List<String>,
     val renamedCategories: List<Pair<String, String>>,
@@ -134,171 +127,20 @@ fun applyPreview(
 fun interface IntentParser {
     suspend fun parse(
         prompt: String,
-        mode: RefineMode,
-        existingCategories: List<String>,
-        existingUserCategories: List<String>,
+        library: Library,
+        profiles: List<AppProfile>,
+        client: DecisionClient,
+        onStatus: ((String) -> Unit)?,
     ): List<RefineOp>
 }
 
-class NanoIntentParser : IntentParser {
-    override suspend fun parse(
-        prompt: String,
-        mode: RefineMode,
-        existingCategories: List<String>,
-        existingUserCategories: List<String>,
-    ): List<RefineOp> {
-        val input =
-            JSONObject()
-                .put("prompt", prompt)
-                .put("categories", JSONArray(existingCategories))
-                .put("userCategories", JSONArray(existingUserCategories))
-        val task =
-            if (mode == RefineMode.CREATE_CATEGORY) {
-                "Return one SelectByCriteria with a clean 1–3 word folder name, a clear selection query, " +
-                    "createIfMissing true and exclusiveMove false."
-            } else {
-                "Use MoveApps for named apps and SelectByCriteria for a description of matching apps. " +
-                    "Keep SelectByCriteria exclusive unless an overlapping personal folder is requested."
-            }
-        val raw =
-            try {
-                val model = nanoPromptClient()
-                try {
-                    model
-                        .generateContent(
-                            generateContentRequest(TextPart("$intentInstructions\n$task\nInput: $input")) {
-                                temperature = 0.0f
-                                enableThinking = false
-                            },
-                        ).candidates
-                        .firstOrNull()
-                        ?.text
-                        .orEmpty()
-                } finally {
-                    model.close()
-                }
-            } catch (exception: CancellationException) {
-                throw exception
-            } catch (exception: Exception) {
-                if (mode != RefineMode.CREATE_CATEGORY) throw exception
-                ""
-            }
-        return parseOpsJson(raw, mode, prompt)
-    }
-}
+private fun nonBlank(value: String): String = value.trim().also { require(it.isNotEmpty()) }
 
-internal fun nanoPromptClient() =
-    Generation.getClient(
-        GenerationConfig
-            .Builder()
-            .apply {
-                modelConfig = ModelConfig.Builder().apply { preference = ModelPreference.FULL }.build()
-            }.build(),
-    )
-
-private val intentInstructions =
-    """
-    Translate the library request into strict JSON {"ops":[...]}, with no prose or Markdown.
-    Each op has a "type" and only the fields corresponding to that type:
-    MoveApps: appMentions (strings), targetCategory (string), createIfMissing (boolean, default false)
-    RenameCategory: from (string), to (string)
-    MergeCategories: sources (at least two category names), targetName (string)
-    DeleteCategory: name (string), redistribute (boolean, default true)
-    SelectByCriteria: query (string), targetCategory (string), createIfMissing (boolean, default true),
-    exclusiveMove (boolean, default true)
-    SplitCategory: sourceCategory (string), newBuckets (at least two objects with name and criteria strings)
-    Put operations in execution order. If the request cannot be interpreted, return {"ops":[]}.
-    """.trimIndent()
-
-internal fun parseOpsJson(
-    raw: String,
-    mode: RefineMode,
-    fallbackPrompt: String,
-): List<RefineOp> {
-    // Start at the object, allowing a Markdown fence or short preamble around it.
-    val ops =
-        runCatching {
-            val objectStart = raw.indexOf('{')
-            val root = JSONTokener(raw.substring(objectStart)).nextValue() as JSONObject
-            root.getJSONArray("ops").decode(::readRefineOp)
-        }.getOrDefault(emptyList())
-    if (mode == RefineMode.REFINE) return ops
-    val selection = ops.singleOrNull() as? RefineOp.SelectByCriteria
-    return listOf(
-        if (selection == null) {
-            RefineOp.SelectByCriteria(fallbackPrompt.trim(), fallbackTitle(fallbackPrompt), exclusiveMove = false)
-        } else {
-            selection.copy(
-                targetCategory =
-                    selection.targetCategory
-                        .split(Regex("\\s+"))
-                        .take(3)
-                        .joinToString(" "),
-                createIfMissing = true,
-                exclusiveMove = false,
-            )
-        },
-    )
-}
-
-private fun readRefineOp(o: JSONObject): RefineOp {
-    fun text(name: String) = nonBlank(o.get(name))
-
-    fun strings(name: String): List<String> = o.getJSONArray(name).let { array -> List(array.length()) { nonBlank(array.get(it)) } }
-
-    fun flag(
-        name: String,
-        default: Boolean,
-    ) = if (o.has(name)) o.get(name) as Boolean else default
-
-    return when (if (o.has("type")) text("type") else text("op")) {
-        "MoveApps" -> {
-            RefineOp.MoveApps(
-                strings("appMentions").also { require(it.isNotEmpty()) },
-                text("targetCategory"),
-                flag("createIfMissing", false),
-            )
-        }
-
-        "RenameCategory" -> {
-            RefineOp.RenameCategory(text("from"), text("to"))
-        }
-
-        "MergeCategories" -> {
-            RefineOp.MergeCategories(strings("sources").also { require(it.size >= 2) }, text("targetName"))
-        }
-
-        "DeleteCategory" -> {
-            RefineOp.DeleteCategory(text("name"), flag("redistribute", true))
-        }
-
-        "SelectByCriteria" -> {
-            RefineOp.SelectByCriteria(text("query"), text("targetCategory"), flag("createIfMissing", true), flag("exclusiveMove", true))
-        }
-
-        "SplitCategory" -> {
-            RefineOp.SplitCategory(
-                text("sourceCategory"),
-                o
-                    .getJSONArray("newBuckets")
-                    .decode { BucketSpec(nonBlank(it.get("name")), nonBlank(it.get("criteria"))) }
-                    .also { require(it.size >= 2) },
-            )
-        }
-
-        else -> {
-            error("Unknown refine operation")
-        }
-    }
-}
-
-private fun nonBlank(value: Any): String = (value as String).trim().also { require(it.isNotEmpty()) }
-
-private fun fallbackTitle(prompt: String): String {
+internal fun fallbackTitle(prompt: String): String {
     val subject =
         prompt
             .trim()
-            .replace(Regex("^(?:please\\s+)?(?:create|make|build|group|show)\\b\\s*", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:please\\s+)?(?:create|make|build|group|show|move|put)\\b\\s*", RegexOption.IGNORE_CASE), "")
             .replace(
                 Regex(
                     "^(?:(?:a|an|my|new|the|all)\\s+)*(?:(?:folder|category|apps)\\b\\s*)?(?:(?:called|named|for|with|of)\\s+)?",
@@ -319,7 +161,7 @@ class Refiner(
     private val settingsStore: SettingsStore,
     private val ontologyStore: OntologyStore,
     private val inspector: AppInspector,
-    private val parser: IntentParser = NanoIntentParser(),
+    private val parser: IntentParser = DecisionIntentParser(),
     private val clientFactory: (Settings) -> DecisionClient = DecisionClient.Companion::forSettings,
 ) {
     suspend fun preview(
@@ -328,11 +170,19 @@ class Refiner(
         onStatus: ((RefineProgress) -> Unit)? = null,
     ): RefinePreview {
         require(prompt.isNotBlank()) { "Enter a library instruction." }
+        val settings = settingsStore.state.value
+        check(settings.isConfigured()) { "Add your Gemini API key in Settings to refine your library." }
         val library = currentLibrary()
+        onStatus?.invoke(RefineProgress("Inspecting installed apps…"))
+        val profiles = withContext(Dispatchers.IO) { inspector.inspectAll(context.installedApps()) }
+        val client = clientFactory(settings)
         onStatus?.invoke(RefineProgress("Interpreting your request…"))
-        val ops = parser.parse(prompt, mode, library.categories.map { it.name }, library.userCategories.map { it.name })
+        val ops =
+            parser.parse(prompt, library, profiles, client) { detail ->
+                onStatus?.invoke(RefineProgress("Interpreting your request…", detail = detail))
+            }
         require(ops.isNotEmpty()) { "Couldn't interpret that library edit." }
-        return previewOps(prompt, mode, ops, library, onStatus)
+        return previewOps(prompt, mode, ops, library, onStatus, preloadedProfiles = profiles, existingClient = client)
     }
 
     suspend fun previewCreateUserCategory(
@@ -394,6 +244,8 @@ class Refiner(
         ops: List<RefineOp>,
         library: Library,
         onStatus: ((RefineProgress) -> Unit)?,
+        preloadedProfiles: List<AppProfile>? = null,
+        existingClient: DecisionClient? = null,
     ): RefinePreview {
         val settings = settingsStore.state.value
         val ontology = ontologyStore.state.value
@@ -403,15 +255,25 @@ class Refiner(
                     (it is RefineOp.DeleteCategory && it.redistribute)
             }
         val profiles =
-            if (needsProfiles) {
-                onStatus?.invoke(RefineProgress("Inspecting installed apps…"))
-                withContext(Dispatchers.IO) { inspector.inspectAll(context.installedApps()) }
-            } else {
-                emptyList()
+            when {
+                preloadedProfiles != null -> {
+                    preloadedProfiles
+                }
+
+                needsProfiles -> {
+                    onStatus?.invoke(RefineProgress("Inspecting installed apps…"))
+                    withContext(Dispatchers.IO) { inspector.inspectAll(context.installedApps()) }
+                }
+
+                else -> {
+                    emptyList()
+                }
             }
         return executeOps(prompt, mode, ops, library, profiles, ontology, {
-            check(settings.isConfigured()) { "Configure a decision provider in Settings to match apps by description." }
-            clientFactory(settings)
+            existingClient ?: run {
+                check(settings.isConfigured()) { "Add your Gemini API key in Settings to match apps by description." }
+                clientFactory(settings)
+            }
         }, onStatus)
     }
 }
@@ -518,7 +380,6 @@ private class RefineExecution(
             mode,
             ops,
             summary,
-            client.isInitialized(),
             added,
             removed,
             renamed,
@@ -565,16 +426,42 @@ private class RefineExecution(
     private suspend fun move(op: RefineOp.MoveApps) {
         val target = targetName(op.targetCategory, overlapping = false, op.createIfMissing)
         val candidates = linkedMapOf<String, CandidateApp>()
-        for (mention in op.appMentions) {
-            val local = localMatches(nonBlank(mention))
-            if (local.isNotEmpty()) {
-                local.forEach { candidates[it.key] = candidate(it.key, target) }
-            } else {
-                decide(profiles.map { it.key }, 1) { i -> listOf(Question.Noul("Does `apps[$i]` match this app mention: $mention?")) }
-                    .forEach { (key, answers) ->
-                        val probability = (answers.single() as Answer.NoulAnswer).probability
-                        if (probability >= 0.40) candidates.putIfAbsent(key, candidate(key, target, probability, probability >= 0.70))
-                    }
+        if (op.appKeys.isNotEmpty() || op.unresolvedPrompt != null) {
+            for (key in op.appKeys) {
+                if (key in profilesByKey) candidates[key] = candidate(key, target)
+            }
+            val prompt = op.unresolvedPrompt
+            if (prompt != null) {
+                val remaining = profiles.map { it.key }.filterNot { it in candidates }
+                decide(remaining, 1) { i ->
+                    listOf(
+                        Question.Noul(
+                            instructions =
+                                "The user wrote: \"$prompt\" (destination folder: \"$target\"). " +
+                                    "Is `apps[$i]` one of the specific apps the user is asking to move (including nicknames, abbreviations, or alternate brand names)?",
+                            trueCriteria =
+                                "`apps[$i]` is one of the specific apps named or nicknamed in the user's move request (for example 'Google Pay' matches GPay, 'Twitter' matches X).",
+                            falseCriteria =
+                                "`apps[$i]` is not one of the specific apps named by the user (do not match apps merely because they relate to the destination folder \"$target\").",
+                        ),
+                    )
+                }.forEach { (key, answers) ->
+                    val probability = (answers.single() as Answer.NoulAnswer).probability
+                    if (probability >= 0.40) candidates.putIfAbsent(key, candidate(key, target, probability, probability >= 0.65))
+                }
+            }
+        } else {
+            for (mention in op.appMentions) {
+                val local = localMatches(nonBlank(mention))
+                if (local.isNotEmpty()) {
+                    local.forEach { candidates[it.key] = candidate(it.key, target) }
+                } else {
+                    decide(profiles.map { it.key }, 1) { i -> listOf(Question.Noul("Does `apps[$i]` match this app mention: $mention?")) }
+                        .forEach { (key, answers) ->
+                            val probability = (answers.single() as Answer.NoulAnswer).probability
+                            if (probability >= 0.40) candidates.putIfAbsent(key, candidate(key, target, probability, probability >= 0.70))
+                        }
+                }
             }
         }
         recordSelection(target, candidates.values.filter { it.fromCategory != target })
@@ -595,14 +482,23 @@ private class RefineExecution(
         val candidates =
             decide(profiles.map { it.key }, 2) { i ->
                 listOf(
-                    Question.Score("How closely does `apps[$i]` match: ${op.query}?", relevanceRubric),
-                    Question.Noul("Does `apps[$i]` match: ${op.query}?"),
+                    Question.Score(
+                        "Rate how closely `apps[$i]` matches the apps requested in: \"${op.query}\" (destination folder: \"$target\"). " +
+                            "If the request lists multiple kinds of apps, matching any one of them is a strong match; ignore the destination folder name when judging.",
+                        relevanceRubric,
+                    ),
+                    Question.Noul(
+                        "Does `apps[$i]` match the apps requested in: \"${op.query}\"?",
+                        trueCriteria = "`apps[$i]` fits the apps described in the request.",
+                        falseCriteria =
+                            "`apps[$i]` does not fit the requested apps (do not match apps solely because they relate to the destination folder name).",
+                    ),
                 )
             }.mapNotNull { (key, answers) ->
                 val score = (answers[0] as Answer.ScoreAnswer).score
                 val probability = (answers[1] as Answer.NoulAnswer).probability
-                val confident = probability >= 0.70 && score >= 1.6
-                val borderline = (probability >= 0.40 && probability < 0.70) || (probability >= 0.70 && score in 1.1..1.6)
+                val confident = (probability >= 0.70 && score >= 1.5) || (probability >= 0.85 && score >= 1.2)
+                val borderline = !confident && ((probability >= 0.40 && probability < 0.70) || (probability >= 0.70 && score >= 1.1))
                 if (!confident && !borderline) return@mapNotNull null
                 candidate(key, target, probability, confident, overlapping).takeUnless { !overlapping && it.fromCategory == target }
             }
@@ -742,7 +638,7 @@ private class RefineExecution(
             }
         }.map { (key, answers) ->
             val choice = answers.first() as Answer.ChoiceAnswer
-            require(choice.choice in criteria) { "Decision provider returned an unknown folder." }
+            require(choice.choice in criteria) { "Gemini Decision 2 returned an unknown folder." }
             val fit = (answers.getOrNull(1) as? Answer.NoulAnswer)?.probability
             val probability = choice.probabilities[choice.choice] ?: choice.confidence
             candidate(key, choice.choice, if (fit == null) probability else minOf(fit, probability))

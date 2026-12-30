@@ -13,8 +13,8 @@ android {
         applicationId = "dev.eggmasonvalue.applibrary"
         minSdk = 37
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
     }
 
     signingConfigs {
@@ -57,7 +57,6 @@ dependencies {
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material3)
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.mlkit.genai.prompt)
     implementation(libs.remote.creation.compose)
 
     testImplementation(libs.junit)
